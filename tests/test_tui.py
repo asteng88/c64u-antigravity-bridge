@@ -1690,26 +1690,30 @@ def test_custom_and_manifest_build_py_directs_game_compilation(tk_app, tmp_path,
 
 @pytest.mark.skipif(shutil.which("java") is None, reason="KickAssembler needs Java")
 def test_build_options_tap_hypertap_and_d64(tk_app, tmp_path):
-    """Verify building .tap, Hyper.tap (.hyper.tap), .d64, and ALL from ribbon, BuildOutputModal, menu, and build.py."""
+    """Verify building .tap, Hyper.tap (.hyper.tap), .d64, .crt, per-title .cfg, and ALL from ribbon, BuildOutputModal, menu, and build.py."""
     from c64u_bridge.tui import BuildOutputModal
 
     app = tk_app
     app.set_ai_provider("agy", detect=False, persist=False)
-    for bid in ("btn-build-options", "btn-build-tap", "btn-build-hypertap", "btn-build-d64", "btn-build-all"):
+    for bid in ("btn-build-options", "btn-build-tap", "btn-build-hypertap", "btn-build-d64", "btn-build-crt", "btn-build-all", "btn-package-release"):
         assert bid in app.menu_buttons
         assert bid in app.menu_columns["build"]
+    assert "btn-ftp-server" in app.menu_columns["device"]
+    assert "tab-symbols" in app.tab_buttons
 
     # Default ribbon state is .PRG
     assert app.build_format_var.get() == "prg"
     assert app.btn_build_format.cget("text") == "OUT: .PRG"
 
-    # Right-click / cycle_build_format cycles cleanly across all 5 targets
+    # Right-click / cycle_build_format cycles cleanly across all 6 targets
     assert app.cycle_build_format() == "tap"
     assert app.btn_build_format.cget("text") == "OUT: .TAP"
     assert app.cycle_build_format() == "hypertap"
     assert app.btn_build_format.cget("text") == "OUT: HYPER.TAP"
     assert app.cycle_build_format() == "d64"
     assert app.btn_build_format.cget("text") == "OUT: .D64"
+    assert app.cycle_build_format() == "crt"
+    assert app.btn_build_format.cget("text") == "OUT: .CRT"
     assert app.cycle_build_format() == "all"
     assert app.btn_build_format.cget("text") == "OUT: ALL"
     assert app.cycle_build_format() == "prg"
@@ -1754,7 +1758,17 @@ def test_build_options_tap_hypertap_and_d64(tk_app, tmp_path):
     assert d64_img.stat().st_size == 174848
     assert app.last_d64_path == d64_img
 
-    # Custom build.py game with ALL selected produces .prg + .tap + .hyper.tap + .d64 in one build!
+    # Build EasyFlash .crt via action_build_with_format("crt") (+ automatic per-title .cfg!)
+    app.action_build_with_format("crt")
+    crt_img = tmp_path / "orbit.crt"
+    cfg_file = tmp_path / "orbit.cfg"
+    assert crt_img.is_file()
+    assert crt_img.read_bytes()[:16] == b"C64 CARTRIDGE   "
+    assert app.last_crt_path == crt_img
+    assert cfg_file.is_file()
+    assert "[U64 Specific Settings]" in cfg_file.read_text(encoding="utf-8")
+
+    # Custom build.py game with ALL selected produces .prg + .tap + .hyper.tap + .d64 + .crt + .cfg in one build!
     game_dir = tmp_path / "nebula_run"
     game_dir.mkdir()
     build_py = game_dir / "build.py"
@@ -1771,6 +1785,8 @@ def test_build_options_tap_hypertap_and_d64(tk_app, tmp_path):
     _pump(
         app,
         lambda: (game_dir / "nebula_run.d64").is_file()
+        and (game_dir / "nebula_run.crt").is_file()
+        and (game_dir / "nebula_run.cfg").is_file()
         and (game_dir / "nebula_run.hyper.tap").is_file()
         and (game_dir / "nebula_run.tap").is_file(),
     )
@@ -1778,6 +1794,29 @@ def test_build_options_tap_hypertap_and_d64(tk_app, tmp_path):
     assert (game_dir / "nebula_run.tap").read_bytes()[:12] == b"C64-TAPE-RAW"
     assert (game_dir / "nebula_run.hyper.tap").read_bytes()[:12] == b"C64-TAPE-RAW"
     assert (game_dir / "nebula_run.d64").stat().st_size == 174848
+    assert (game_dir / "nebula_run.crt").read_bytes()[:16] == b"C64 CARTRIDGE   "
+    assert (game_dir / "nebula_run.cfg").is_file()
+
+    # Verify 6:SYMBOLS panel populates & exports .vs, FTP LAN server starts/stops, and Package Release writes .zip
+    (tmp_path / "orbit.sym").write_text(".label start=$0810\n.const BORDER=$d020\n", encoding="utf-8")
+    syms = app.refresh_symbols_panel(tmp_path / "orbit.prg")
+    assert any(s.name == "start" and s.address == 0x0810 for s in syms)
+    app.switch_tab("tab-symbols")
+    assert app.symbols_listbox.size() >= 2
+    exported_vs = app.action_export_symbols_vs(tmp_path / "orbit_export.vs")
+    assert exported_vs is not None and exported_vs.is_file()
+    assert "al C:0810 .start" in exported_vs.read_text(encoding="utf-8")
+
+    # Toggle read-only LAN FTP server on ephemeral port 0
+    app.action_toggle_ftp_server(root_dir=tmp_path, port=0)
+    assert app._ftp_server is not None and app._ftp_server.is_running
+    app.action_toggle_ftp_server()
+    assert app._ftp_server is None
+
+    # Package release .zip in one step
+    app.load_project_file(asm_file)
+    app.action_package_release(version="1.0", include_crt=True)
+    assert app.last_release_zip_path is not None and app.last_release_zip_path.is_file()
 
     # Reset back to default .prg for subsequent tests
     app.set_build_format("prg")

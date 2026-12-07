@@ -143,7 +143,7 @@ def _snapshot_artifacts(root: pathlib.Path) -> Dict[pathlib.Path, Tuple[int, int
     for p in root.rglob("*"):
         if any(part in IGNORED_DIRS for part in p.parts):
             continue
-        if p.is_file() and p.suffix.lower() in {".prg", ".sid", ".tap", ".d64"}:
+        if p.is_file() and p.suffix.lower() in {".prg", ".sid", ".tap", ".d64", ".crt", ".cfg"}:
             try:
                 st = p.stat()
                 snap[p.resolve()] = (st.st_mtime_ns, st.st_size)
@@ -213,15 +213,42 @@ def _package_extra_media(
     make_tap: bool,
     make_hypertap: bool,
     make_d64: bool,
+    make_crt: bool = False,
+    write_cfg: bool = True,
+    manifest_path: Optional[pathlib.Path] = None,
+    source_path: Optional[pathlib.Path] = None,
+    video_override: Optional[str] = None,
+    sid_override: Optional[str] = None,
+    joy_port_override: Optional[int] = None,
+    package_release_zip: bool = False,
+    release_version: str = "1.0",
+    pal_ntsc: bool = False,
     env: Dict[str, str],
 ) -> None:
-    if not (make_tap or make_hypertap or make_d64):
-        return
     sys.path.insert(0, str(REPO_ROOT / "src"))
-    from c64u_bridge.d64 import save_prg_to_d64
-    from c64u_bridge.tap import save_prg_to_tap
+
+    cfg_overrides: Dict[str, object] = {}
+    if video_override:
+        cfg_overrides["video_standard"] = video_override
+    if sid_override:
+        cfg_overrides["sid_model"] = sid_override
+    if joy_port_override is not None:
+        cfg_overrides["joystick_port"] = joy_port_override
+
+    if write_cfg:
+        from c64u_bridge.title_config import write_title_config
+
+        out_cfg = write_title_config(
+            prg,
+            source_path=source_path,
+            manifest_path=manifest_path,
+            overrides=cfg_overrides or None,
+        )
+        print(f"wrote {_rel_display(out_cfg, here)}: {out_cfg.stat().st_size} bytes")
 
     if make_tap:
+        from c64u_bridge.tap import save_prg_to_tap
+
         out_tap = prg.with_suffix(".tap")
         save_prg_to_tap(prg, tap_path=out_tap, tape_name=prg.stem)
         print(f"wrote {_rel_display(out_tap, here)}: {out_tap.stat().st_size} bytes")
@@ -254,9 +281,42 @@ def _package_extra_media(
         print(f"wrote {_rel_display(out_hyper, here)}: {out_hyper.stat().st_size} bytes")
 
     if make_d64:
+        from c64u_bridge.d64 import save_prg_to_d64
+
         out_d64 = prg.with_suffix(".d64")
         save_prg_to_d64(prg, d64_path=out_d64, disk_name=prg.stem.upper()[:16])
         print(f"wrote {_rel_display(out_d64, here)}: {out_d64.stat().st_size} bytes")
+
+    if make_crt:
+        from c64u_bridge.crt import save_prg_to_crt
+
+        out_crt = prg.with_suffix(".crt")
+        save_prg_to_crt(prg, crt_path=out_crt, title=prg.stem.upper()[:32])
+        print(f"wrote {_rel_display(out_crt, here)}: {out_crt.stat().st_size} bytes")
+
+    if package_release_zip:
+        from c64u_bridge.release_packager import package_release
+        from c64u_bridge.title_config import infer_title_config
+
+        rel_cfg = infer_title_config(
+            title=prg.stem.upper(),
+            source_path=source_path,
+            manifest_path=manifest_path,
+            overrides=cfg_overrides or None,
+        )
+        rel_res = package_release(
+            prg,
+            version=release_version,
+            include_d64=True,
+            include_crt=True,
+            include_cfg=write_cfg,
+            pal_ntsc_variants=pal_ntsc,
+            title_config=rel_cfg,
+        )
+        if not rel_res.ok:
+            print(f"release packaging failed: {rel_res.error}")
+            sys.exit(1)
+        print(f"wrote {_rel_display(rel_res.zip_path, here)}: {rel_res.zip_size_bytes} bytes")
 
 
 def _run_custom_build_script(
@@ -267,6 +327,14 @@ def _run_custom_build_script(
     make_tap: bool = False,
     make_hypertap: bool = False,
     make_d64: bool = False,
+    make_crt: bool = False,
+    write_cfg: bool = True,
+    video_override: Optional[str] = None,
+    sid_override: Optional[str] = None,
+    joy_port_override: Optional[int] = None,
+    package_release_zip: bool = False,
+    release_version: str = "1.0",
+    pal_ntsc: bool = False,
 ) -> None:
     here = manifest.parent
     print(f"running custom game build script: {manifest.name} (in {here})")
@@ -286,8 +354,9 @@ def _run_custom_build_script(
     sid = _select_best_artifact(before, after, here, ".sid")
     tap = _select_best_artifact(before, after, here, ".tap")
     d64 = _select_best_artifact(before, after, here, ".d64")
+    crt = _select_best_artifact(before, after, here, ".crt")
 
-    for art in (sid, tap, d64):
+    for art in (sid, tap, d64, crt):
         if art is not None and before.get(art) != after.get(art):
             rel = _rel_display(art, here)
             if rel not in already_wrote and art.name not in already_wrote:
@@ -303,6 +372,15 @@ def _run_custom_build_script(
             make_tap=make_tap,
             make_hypertap=make_hypertap,
             make_d64=make_d64,
+            make_crt=make_crt,
+            write_cfg=write_cfg,
+            manifest_path=manifest,
+            video_override=video_override,
+            sid_override=sid_override,
+            joy_port_override=joy_port_override,
+            package_release_zip=package_release_zip,
+            release_version=release_version,
+            pal_ntsc=pal_ntsc,
             env=env,
         )
         if shot_frames:
@@ -360,6 +438,14 @@ def main() -> None:
         help="also package a HYPERLOAD fast-loader turbo cassette (<stem>.hyper.tap)",
     )
     ap.add_argument("--d64", action="store_true", help="also package a 35-track 1541 floppy disk image (<stem>.d64)")
+    ap.add_argument("--crt", action="store_true", help="also wrap the PRG as an EasyFlash cartridge image (<stem>.crt)")
+    ap.add_argument("--no-cfg", action="store_true", help="skip writing the C64 Ultimate 1.2.1 per-title .cfg file")
+    ap.add_argument("--video", choices=["PAL", "NTSC", "PAL-60", "NTSC-50"], help="override video standard in the .cfg")
+    ap.add_argument("--sid", choices=["6581", "8580"], help="override SID chip model in the generated per-title .cfg")
+    ap.add_argument("--joy-port", type=int, choices=[1, 2], help="override joystick port (1 or 2) in the generated .cfg")
+    ap.add_argument("--package-release", action="store_true", help="bundle .prg + .d64 + .crt + .cfg + README.txt into a release .zip")
+    ap.add_argument("--release-version", default="1.0", help="version tag used when packaging a release .zip")
+    ap.add_argument("--pal-ntsc", action="store_true", help="include separate PAL/ and NTSC/ variant folders in the release .zip")
     ap.add_argument("--check", type=int, metavar="FRAMES",
                     help="after building, run tools/gamecheck on the PRG for this many frames (input script: "
                          "CHECK_INPUT in build.py, a JSON file path relative to it); exit 1 if it finds problems")
@@ -377,6 +463,14 @@ def main() -> None:
             make_tap=args.tap,
             make_hypertap=args.hypertap,
             make_d64=args.d64,
+            make_crt=args.crt,
+            write_cfg=not args.no_cfg,
+            video_override=args.video,
+            sid_override=args.sid,
+            joy_port_override=args.joy_port,
+            package_release_zip=args.package_release,
+            release_version=args.release_version,
+            pal_ntsc=args.pal_ntsc,
         )
         return
 
@@ -385,13 +479,15 @@ def main() -> None:
     title = getattr(m, "TITLE", here.name)
     print(f"building {title}: {len(m.STEPS)} steps")
     prg: Optional[pathlib.Path] = None
+    main_src: Optional[pathlib.Path] = None
     for tool, rel in m.STEPS:
         src = (here / rel).resolve()
         if not src.is_file():
             raise SystemExit(f"step {tool}: {rel} not found")
         if tool == "asm":
             prg = src.with_suffix(".prg")
-            cmd = [_java_cmd(), "-jar", str(kickass_jar()), src.name, "-o", prg.name]
+            main_src = src
+            cmd = [_java_cmd(), "-jar", str(kickass_jar()), src.name, "-o", prg.name, "-symbolfile"]
             if args.symbols:
                 cmd.append("-vicesymbols")
             ok = run(cmd, src.parent, "asm", env=env)
@@ -400,6 +496,7 @@ def main() -> None:
             ok = built is not None
             if built is not None:
                 prg = built
+                main_src = src
         elif tool in SCRIPTS:
             script, extra = SCRIPTS[tool]
             ok = run(_py_cmd(TOOLS / script, str(src), *extra), src.parent, tool, env=env)
@@ -418,6 +515,16 @@ def main() -> None:
         make_tap=args.tap,
         make_hypertap=args.hypertap,
         make_d64=args.d64,
+        make_crt=args.crt,
+        write_cfg=not args.no_cfg,
+        manifest_path=manifest,
+        source_path=main_src,
+        video_override=args.video,
+        sid_override=args.sid,
+        joy_port_override=args.joy_port,
+        package_release_zip=args.package_release,
+        release_version=args.release_version,
+        pal_ntsc=args.pal_ntsc,
         env=env,
     )
     if args.shot:

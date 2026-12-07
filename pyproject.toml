@@ -40,6 +40,7 @@ dependencies = [
     "httpx>=0.24.0",
     "pillow>=10.0.0",
     "pydantic>=2.0.0",
+    "pyftpdlib>=2.2.0",
 ]
 
 [project.optional-dependencies]

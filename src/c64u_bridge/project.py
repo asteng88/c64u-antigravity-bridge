@@ -228,8 +228,10 @@ Each step is (tool, path relative to this file). Tools: sprites, tileset, isotil
 song, levels, asm, and hyperload (after asm, with the .prg as its path) for a fast tape.
 Check the game for engine bugs with GAME CHECK (or build_tool.py --check 1500); set
 CHECK_INPUT = "check.json" to give it an input script that gets past your title screen.
+Set TITLE_CONFIG to customize the C64 Ultimate 1.2.1 per-title .cfg written with each build.
 """
 TITLE = "{title}"
+TITLE_CONFIG = {{"video_standard": "PAL", "sid_model": "6581", "joystick_port": 2}}
 STEPS = [
 {steps}]
 '''

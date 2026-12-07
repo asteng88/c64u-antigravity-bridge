@@ -1,19 +1,35 @@
-// ==============================================================================
-// VIDEO KILLED THE RADIO STAR - THE BUGGLES (1979)
-// COMMODORE 64 ULTIMATE (C64U) FULL SID SYMPHONY & DEMO
-// Target Assembler: KickAssembler v5.x
-// Architecture: MOS 6510 CPU / MOS 6581/8580 Sound Interface Device (SID)
-// ==============================================================================
-
-BasicUpstart2(entry_point)
+BasicUpstart2(start)
 
 * = $0810 "Radio Star SID Symphony"
 
-// Safe Zero Page Scratchpad Pointers
-.const ZP_PTR_LO        = $fb
-.const ZP_PTR_HI        = $fc
+// ==============================================================================
+// VIDEO KILLED THE RADIO STAR - THE BUGGLES (1979)
+// C64 ULTIMATE SID COVER - REFINED EDITION
+// Target Assembler: KickAssembler v5.x   |   MOS 6510 / VIC-II / SID 6581-8580
+//
+// SOUND
+//  * Hard restart (ADSR zeroed + gate off 2 frames before every new note/hit)
+//    kills the SID "ADSR delay bug" so every note speaks on time.
+//  * Lead: 2 frames of sawtooth bite morphing into a swept pulse wave, with
+//    delayed triangle vibrato scaled to the pitch (1/4 semitone at any note).
+//  * Chords: 50Hz triad arpeggio, re-struck on every chord hit, routed through
+//    the resonant low-pass filter with a per-hit "wah" filter envelope.
+//  * Voice 3: pulse bass with slow PWM + wavetable kick / snare / hi-hat.
+// VISUALS
+//  * Raster-split smooth scroller (38-column fine scroll on row 24 only).
+//  * 32-band pitch spectrum with 1/8-character resolution and a mirror floor.
+//  * Sub-character VU meters driven by envelope models (real ENV3 for voice 3).
+//  * Live note / chord / drum names, section, score bar, beat dots, progress.
+//  * Rainbow header bands and a light sweep across the title.
+// ==============================================================================
 
-// Hardware Constants
+// ---------------------------------------------------------------- zero page
+.const ZP_PTR       = $fb        // $fb/$fc  screen pointer
+.const ZP_COL       = $fd        // $fd/$fe  colour pointer (init only)
+.const ZP_SEQ       = $fd        // $fd/$fe  sequence pointer (music only)
+.const ZP_SRC       = $22        // $22/$23  static text source (init only)
+
+// ---------------------------------------------------------------- hardware
 .const SID_BASE         = $d400
 .const SID_V1_FREQ_LO   = $d400
 .const SID_V1_FREQ_HI   = $d401
@@ -22,61 +38,123 @@ BasicUpstart2(entry_point)
 .const SID_V1_CTRL      = $d404
 .const SID_V1_AD        = $d405
 .const SID_V1_SR        = $d406
-
 .const SID_V2_FREQ_LO   = $d407
 .const SID_V2_FREQ_HI   = $d408
 .const SID_V2_PW_LO     = $d409
-.const SID_V2_PW_HI     = $d40A
-.const SID_V2_CTRL      = $d40B
-.const SID_V2_AD        = $d40C
-.const SID_V2_SR        = $d40D
-
-.const SID_V3_FREQ_LO   = $d40E
-.const SID_V3_FREQ_HI   = $d40F
+.const SID_V2_PW_HI     = $d40a
+.const SID_V2_CTRL      = $d40b
+.const SID_V2_AD        = $d40c
+.const SID_V2_SR        = $d40d
+.const SID_V3_FREQ_LO   = $d40e
+.const SID_V3_FREQ_HI   = $d40f
 .const SID_V3_PW_LO     = $d410
 .const SID_V3_PW_HI     = $d411
 .const SID_V3_CTRL      = $d412
 .const SID_V3_AD        = $d413
 .const SID_V3_SR        = $d414
-
 .const SID_FLT_LO       = $d415
 .const SID_FLT_HI       = $d416
 .const SID_FLT_RES      = $d417
 .const SID_VOLUME       = $d418
+.const SID_ENV3         = $d41c
 
-.const VIC_BORDER       = $d020
-.const VIC_BG           = $d021
-.const VIC_RASTER       = $d012
 .const VIC_CTRL1        = $d011
+.const VIC_RASTER       = $d012
+.const VIC_CTRL2        = $d016
+.const VIC_MEM          = $d018
 .const VIC_IRQ_STATUS   = $d019
 .const VIC_IRQ_CTRL     = $d01a
+.const VIC_BORDER       = $d020
+.const VIC_BG           = $d021
 
 .const SCREEN_RAM       = $0400
 .const COLOR_RAM        = $d800
 
+// ---------------------------------------------------------------- timing
 .const TOTAL_STEPS      = 320
 // Build for PAL by default. Set true and rebuild for NTSC.
-.const NTSC = false
-.const SID_CLOCK = NTSC ? 1022727 : 985248
-.const FRAME_RATE = NTSC ? 59.826 : 50.125
-.const BPM = 131
+.const NTSC             = false
+.const SID_CLOCK        = NTSC ? 1022727 : 985248
+.const FRAME_RATE       = NTSC ? 59.826 : 50.125
+.const BPM              = 131
 // 16-bit phase accumulator: four sixteenth-note steps per quarter note.
-.const STEP_RATE = round(BPM * 4 * 65536 / (60 * FRAME_RATE))
+.const STEP_RATE        = round(BPM * 4 * 65536 / (60 * FRAME_RATE))
+.const HR_WINDOW        = STEP_RATE * 2     // hard restart 2 frames ahead
+
+// ---------------------------------------------------------------- instruments
+.const LEAD_AD          = $09
+.const LEAD_SR          = $a5
+.const CHORD_AD         = $07
+.const CHORD_SR         = $53
+.const BASS_AD          = $06
+.const BASS_SR          = $93
+.const VIB_DELAY        = 14
+.const FILTER_HIT       = $30
+
+// ---------------------------------------------------------------- layout
+.const NAME_X           = 6
+.const VU_X             = 11
+.const SPEC_X           = 4
+.const SPEC_COLS        = 32
+.const SPEC_BOTTOM      = 20       // bars grow upward from row 20 to row 13
+.const SCROLL_ROW       = 24
+.const SCROLL_SPEED     = 2
+.const IRQ_SPLIT_LINE   = $ec      // row 24 starts at raster $f3
+.const IRQ_MAIN_LINE    = $fc      // row 24 ends at raster $fa
+
 .encoding "screencode_upper"
 
+// ---------------------------------------------------------------- build-time data
+.var upChars    = List().add($20,$64,$6f,$79,$62,$f8,$f7,$e3,$a0)  // lower n/8 blocks
+.var dnChars    = List().add($20,$63,$77,$78,$e2,$f9,$ef,$e4,$a0)  // upper n/8 blocks
+.var specColors = List().add($06,$0e,$0e,$03,$03,$0d,$07,$01)      // bottom -> top
+.var bandList   = List().add($06,$0e,$03,$0d,$01,$0d,$03,$0e,$06,$04,$0a,$07,$01,$07,$0a,$04)
+.var shineCols  = List().add($03,$0d,$01,$0d,$03)
+.var fadeCols   = List().add($0b,$0b,$0c,$0c,$0f,$0f)
+.var nnA        = List().add(3,3,4,4,5,6,6,7,7,1,1,2)              // C C D D E F F G G A A B
+.var nnB        = List().add($2d,$23,$2d,$23,$2d,$2d,$23,$2d,$23,$2d,$23,$2d)
+
+// Index 0=C0, 57=A4=440 Hz. Upper unused octaves saturate at the 16-bit limit.
+.function sidPitch(n) {
+    .return min(65535, round(440 * pow(2, (n-57)/12.0) * 16777216 / SID_CLOCK))
+}
+
+// X = note index -> 3-character note name at (row, NAME_X)
+.macro PutNote(row) {
+    lda note_c1,x
+    sta SCREEN_RAM + row*40 + NAME_X
+    lda note_c2,x
+    sta SCREEN_RAM + row*40 + NAME_X + 1
+    lda note_oct,x
+    sta SCREEN_RAM + row*40 + NAME_X + 2
+}
+
+// A = colour -> label/name (cols 1-10) and info text (cols 29-38) of a row
+.macro PaintStrip(row) {
+    ldx #9
+!:  sta COLOR_RAM + row*40 + 1,x
+    sta COLOR_RAM + row*40 + 29,x
+    dex
+    bpl !-
+}
+
 // ==============================================================================
-// Initialization Entry Point
+// Entry
 // ==============================================================================
-entry_point:
+start:
     sei
-
-    // Set screen styling: Black background, dark grey border
+    cld
     lda #$00
-    sta VIC_BG
-    lda #$0b            // Dark grey border
     sta VIC_BORDER
+    sta VIC_BG
+    lda #$1b
+    sta VIC_CTRL1
+    lda #$08
+    sta VIC_CTRL2
+    lda #$15
+    sta VIC_MEM
 
-    // Clear SID registers
+    // Silence the SID
     ldx #$18
     lda #$00
 clear_sid:
@@ -84,100 +162,107 @@ clear_sid:
     dex
     bpl clear_sid
 
-    // Clear Screen RAM and Color RAM
+    // Clear screen, dark grey colour RAM
     ldx #$00
-clear_screen_loop:
-    lda #$20            // Space
+clear_screen:
+    lda #$20
     sta SCREEN_RAM,x
     sta SCREEN_RAM+$100,x
     sta SCREEN_RAM+$200,x
     sta SCREEN_RAM+$2e8,x
-    lda #$0e            // Light Blue text
+    lda #$0b
     sta COLOR_RAM,x
     sta COLOR_RAM+$100,x
     sta COLOR_RAM+$200,x
     sta COLOR_RAM+$2e8,x
     inx
-    bne clear_screen_loop
+    bne clear_screen
 
-    // Draw the static UI / Title Screen
-    jsr draw_title_screen
+    jsr build_screen
 
-    // Set Master Volume to Maximum (15) and enable Low-Pass Filter
-    lda #$1f            // Low-pass mode ($10) + Volume 15 ($0F)
+    // SID global setup: low-pass, volume 15, resonance 10, filter voice 2 only
+    lda #$1f
     sta SID_VOLUME
-
-    // Route Voice 2 ONLY through Filter (Chords), keep Voice 1 (Lead) and Voice 3 direct
-    lda #$72            // Resonance 7 ($70) + Filter Voice 2 ONLY ($02)
-    sta SID_FLT_RES
-
-    // Initialize Voice 1 (Melodic Lead): Punchy attack, solid sustain
-    lda #$08            // Attack: 0, Decay: 8
-    sta SID_V1_AD
-    lda #$d4            // Sustain: 13, Release: 4
-    sta SID_V1_SR
-
-    // Initialize Voice 2 (Chords & PWM): Fast attack, punchy decay
-    lda #$06            // Attack: 0, Decay: 6
-    sta SID_V2_AD
-    lda #$52            // Quieter harmony, leaving room for the lead
-    sta SID_V2_SR
-    lda #$08            // Default 50% pulse width ($0800)
-    sta SID_V2_PW_HI
-    lda #$00
-    sta SID_V2_PW_LO
-
-    // Initialize Voice 3 (Rhythm & Bass): Sharp percussive envelopes
-    lda #$05
-    sta SID_V3_AD
     lda #$a2
-    sta SID_V3_SR
-
-    // Play step zero immediately, rather than skipping its chord and kick.
-    jsr fetch_step_events
-
-    // Hook custom Raster Interrupt (PAL / NTSC Line 0)
-    lda #$7f
-    sta $dc0d           // Disable CIA1 timer interrupts
-    lda $dc0d           // Acknowledge any pending CIA interrupt
-
-    lda #$01
-    sta VIC_IRQ_CTRL    // Enable Raster IRQ
+    sta SID_FLT_RES
     lda #$00
-    sta VIC_RASTER      // Trigger at scanline 0
-    lda VIC_CTRL1
-    and #$7f            // 9th bit = 0
-    sta VIC_CTRL1
+    sta SID_FLT_LO
+    lda #$50
+    sta SID_FLT_HI
+    lda #$08
+    sta SID_V1_PW_HI
+    sta SID_V2_PW_HI
+    sta SID_V3_PW_HI
 
-    lda #<irq_handler
+    // Step zero plays immediately
+    jsr play_current_step
+
+    // Raster IRQ chain: split (scroller) -> main (music + visuals)
+    lda #$7f
+    sta $dc0d
+    sta $dd0d
+    lda $dc0d
+    lda $dd0d
+    lda #<irq_split
     sta $0314
-    lda #>irq_handler
+    lda #>irq_split
     sta $0315
-
+    lda #IRQ_SPLIT_LINE
+    sta VIC_RASTER
+    lda VIC_CTRL1
+    and #$7f
+    sta VIC_CTRL1
+    lda #$01
+    sta VIC_IRQ_CTRL
+    lda #$ff
+    sta VIC_IRQ_STATUS
     cli
 
-// Main idle loop (Wait for interrupts)
 main_loop:
     jmp main_loop
 
 // ==============================================================================
-// 50Hz Frame Interrupt Handler
+// IRQ 1: just above the scroller row - fine scroll + 38 columns
 // ==============================================================================
-irq_handler:
-    asl VIC_IRQ_STATUS  // Acknowledge VIC-II IRQ
+irq_split:
+    lda scroll_x
+    sta VIC_CTRL2
+    lda #<irq_main
+    sta $0314
+    lda #>irq_main
+    sta $0315
+    lda #IRQ_MAIN_LINE
+    sta VIC_RASTER
+    lda #$01
+    sta VIC_IRQ_STATUS
+    jmp $ea81
 
-    // Check border flash timer (snare punch)
-    lda border_flash
-    beq flash_done
-    dec border_flash
-    bne flash_done
-    lda #$0b            // Return border to dark grey
-    sta VIC_BORDER
-flash_done:
+// ==============================================================================
+// IRQ 2: below the scroller - restore 40 columns, run the frame
+// ==============================================================================
+irq_main:
+    lda #$08
+    sta VIC_CTRL2
+    lda #<irq_split
+    sta $0314
+    lda #>irq_split
+    sta $0315
+    lda #IRQ_SPLIT_LINE
+    sta VIC_RASTER
+    lda #$01
+    sta VIC_IRQ_STATUS
 
-    // Advance old drum state BEFORE triggering a new hit. A one-frame hat
-    // must survive until the next IRQ rather than disappearing immediately.
-    jsr update_v3_drums
+    jsr update_scroller
+    jsr music_play
+    jsr update_visuals
+    jmp $ea81
+
+// ==============================================================================
+// MUSIC PLAYER (once per frame)
+// ==============================================================================
+music_play:
+    jsr update_drum             // advance a running drum before any new hit
+
     clc
     lda tempo_lo
     adc #<STEP_RATE
@@ -185,383 +270,415 @@ flash_done:
     lda tempo_hi
     adc #>STEP_RATE
     sta tempo_hi
-    bcc no_music_step
-    jsr step_sequencer
-    jmp modulation
-no_music_step:
-    // Predict next frame's overflow and release one frame before a note.
+    bcc mp_no_step
+
+    jsr calc_next_index
+    lda rd_lo
+    sta step_lo
+    lda rd_hi
+    sta step_hi
+    jsr play_current_step
+    jmp mp_modulate
+
+mp_no_step:
+    // Will a step start within the next two frames? Then hard-restart now.
     clc
     lda tempo_lo
-    adc #<STEP_RATE
+    adc #<HR_WINDOW
     lda tempo_hi
-    adc #>STEP_RATE
-    bcc modulation
-    jsr check_v1_gate_cut
-    jsr check_v3_gate_cut
-modulation:
-    jsr update_v1_vibrato
-    jsr update_v2_chords_pwm
+    adc #>HR_WINDOW
+    bcc mp_modulate
+    jsr hard_restart
 
+mp_modulate:
+    jsr update_lead
+    jsr update_chords
+    jsr update_bass_pw
     jsr update_filter
-
-    // 3. 50Hz Demoscene Screen Telemetry & Animation
-    jsr update_visualizer
-
-    jmp $ea81           // Return to standard Kernal IRQ
-
-// ==============================================================================
-// Music Step Sequencer (131 BPM fractional-frame timing)
-// ==============================================================================
-step_sequencer:
-    // Advance step pointer
-    inc step_lo
-    bne step_lo_ok
-    inc step_hi
-step_lo_ok:
-
-    // Check if reached end of song
-    lda step_hi
-    cmp #>TOTAL_STEPS
-    bne step_not_end
-    lda step_lo
-    cmp #<TOTAL_STEPS
-    bne step_not_end
-    // Loop back to step 0
-    lda #$00
-    sta step_lo
-    sta step_hi
-step_not_end:
-
-    jsr fetch_step_events
+    jsr update_energy
     rts
 
 // ------------------------------------------------------------------------------
-// Fetch Events for the Current Step
+// rd = step + 1, wrapping at TOTAL_STEPS
 // ------------------------------------------------------------------------------
-fetch_step_events:
+calc_next_index:
+    clc
+    lda step_lo
+    adc #1
+    sta rd_lo
     lda step_hi
-    beq fetch_low_page
+    adc #0
+    sta rd_hi
+    cmp #>TOTAL_STEPS
+    bne cni_done
+    lda rd_lo
+    cmp #<TOTAL_STEPS
+    bne cni_done
+    lda #0
+    sta rd_lo
+    sta rd_hi
+cni_done:
+    rts
 
-    // Second page (step_hi == 1, steps 256..511)
-    cmp #$01
-    bne fetch_page_2
-    ldx step_lo
-    lda v1_seq+256,x
-    sta cur_v1_note
-    lda v2_seq+256,x
-    sta cur_v2_chord
-    lda v3_seq+256,x
-    sta cur_v3_event
-    lda bass_seq+256,x
-    sta cur_bass_note
-    jmp process_step_events
+// ------------------------------------------------------------------------------
+// Read one score row (index rd) from the four contiguous 320-byte sequences.
+// 320 = 256 + 64, so each next table is one page up and 64 bytes further.
+// ------------------------------------------------------------------------------
+read_step_row:
+    clc
+    lda rd_lo
+    adc #<v1_seq
+    sta ZP_SEQ
+    lda rd_hi
+    adc #>v1_seq
+    sta ZP_SEQ+1
+    ldy #0
+    lda (ZP_SEQ),y
+    sta rd_v1
+    inc ZP_SEQ+1
+    ldy #64
+    lda (ZP_SEQ),y
+    sta rd_v2
+    inc ZP_SEQ+1
+    ldy #128
+    lda (ZP_SEQ),y
+    sta rd_v3
+    inc ZP_SEQ+1
+    ldy #192
+    lda (ZP_SEQ),y
+    sta rd_bass
+    rts
 
-fetch_page_2:
-    // Third page (step_hi == 2, steps 512+)
-    ldx step_lo
-    lda v1_seq+512,x
-    sta cur_v1_note
-    lda v2_seq+512,x
-    sta cur_v2_chord
-    lda v3_seq+512,x
-    sta cur_v3_event
-    lda bass_seq+512,x
-    sta cur_bass_note
-    jmp process_step_events
+// ------------------------------------------------------------------------------
+// Hard restart: gate off with ADSR = 0 ahead of the next event on each voice
+// ------------------------------------------------------------------------------
+hard_restart:
+    jsr calc_next_index
+    jsr read_step_row
 
-fetch_low_page:
-    // First page (step_hi == 0, steps 0..255)
-    ldx step_lo
-    lda v1_seq,x
-    sta cur_v1_note
-    lda v2_seq,x
-    sta cur_v2_chord
-    lda v3_seq,x
-    sta cur_v3_event
-    lda bass_seq,x
-    sta cur_bass_note
-
-process_step_events:
-    // --- 1. Process Voice 1 (Lead Note) ---
-    lda cur_v1_note
-    beq v1_no_change    // 0 = Rest / sustain
+    lda rd_v1
+    beq hr_chord                // hold: keep ringing
     cmp #$ff
-    beq v1_gate_off     // 255 = Gate off
+    beq hr_chord                // note-off: let the natural release play
+    lda #0
+    sta v1_gate
+    sta SID_V1_AD
+    sta SID_V1_SR
+    lda v1_wave
+    sta SID_V1_CTRL
+hr_chord:
+    lda rd_v2
+    beq hr_bass
+    lda #0
+    sta v2_gate
+    sta SID_V2_AD
+    sta SID_V2_SR
+    lda #$40
+    sta SID_V2_CTRL
+hr_bass:
+    lda rd_v3
+    ora rd_bass
+    beq hr_done
+    lda #0
+    sta v3_drum_active
+    sta SID_V3_AD
+    sta SID_V3_SR
+    lda #$40
+    sta SID_V3_CTRL
+hr_done:
+    rts
 
-    // Note Trigger
-    sta v1_note_idx
+// ------------------------------------------------------------------------------
+// Trigger all events of the current step
+// ------------------------------------------------------------------------------
+play_current_step:
+    lda step_lo
+    sta rd_lo
+    lda step_hi
+    sta rd_hi
+    jsr read_step_row
+
+    // ---- Voice 1: lead (0 = hold, $ff = note off)
+    lda rd_v1
+    beq lead_hold
+    cmp #$ff
+    beq lead_release
+    sta v1_note
     tax
     lda sid_freq_lo,x
-    sta v1_base_freq_lo
+    sta v1_base_lo
     sta SID_V1_FREQ_LO
     lda sid_freq_hi,x
-    sta v1_base_freq_hi
+    sta v1_base_hi
     sta SID_V1_FREQ_HI
-
-    // Gate has already been released for one frame by the lookahead.
-    lda #$20
-    sta SID_V1_CTRL
-    // Sawtooth + Gate ON
-    lda #$21
-    sta SID_V1_CTRL
-    lda #$00
-    sta v1_vib_counter
-    sta v1_vib_active
-    sta v1_vib_phase
-
-    // Set VU meter for Voice 1
-    lda #16
-    sta v1_vu_val
-    jmp v1_no_change
-
-v1_gate_off:
-    lda #$20            // Gate OFF
-    sta SID_V1_CTRL
-    lda #$00
-    sta v1_note_idx
-v1_no_change:
-
-    // --- 2. Process Voice 2 (Chord) ---
-    lda cur_v2_chord
-    beq v2_no_change
-    sta v2_active_chord
-    lda #$00
-    sta v2_arp_phase
-    lda #$41            // Pulse + Gate ON
-    sta SID_V2_CTRL
-    // Boost VU meter for Voice 2
-    lda #16
-    sta v2_vu_val
-v2_no_change:
-
-    // The bass score is independent of percussion, so a new bass pitch
-    // is not delayed or lost when it falls on the kick/snare/hat step.
-    lda cur_bass_note
-    beq bass_root_ready
-    sta v3_active_bass
-bass_root_ready:
-
-    lda cur_v3_event
-    beq restore_bass
-    cmp #1
-    beq trigger_kick
-    cmp #2
-    beq trigger_snare
-    cmp #3
-    beq trigger_hat
-    sta v3_active_bass
+    lda vib_depth,x
+    sta v1_vib_depth
     lda #0
-    sta v3_drum_timer
+    sta v1_vib_lo
+    sta v1_vib_hi
+    sta v1_vib_phase
+    sta v1_frames
+    lda #LEAD_AD
+    sta SID_V1_AD
+    lda #LEAD_SR
+    sta SID_V1_SR
+    lda #$20
+    sta v1_wave
+    lda #$01
+    sta v1_gate
+    lda #$21                    // sawtooth bite + gate
+    sta SID_V1_CTRL
+    lda #127
+    sta v1_energy
+    jmp lead_hold
+lead_release:
+    lda #0
+    sta v1_gate
+    sta v1_note
+    lda v1_wave
+    sta SID_V1_CTRL
+lead_hold:
+
+    // ---- Voice 2: chord (re-struck every hit)
+    lda rd_v2
+    beq chord_hold
+    sta v2_chord
+    lda #0
+    sta v2_arp_phase
+    lda #CHORD_AD
+    sta SID_V2_AD
+    lda #CHORD_SR
+    sta SID_V2_SR
+    lda #$41
+    sta SID_V2_CTRL
+    lda #1
+    sta v2_gate
+    lda #127
+    sta v2_energy
+    lda #FILTER_HIT
+    sta filter_env
+chord_hold:
+
+    // ---- Voice 3: bass score + drum hits on the same channel
+    lda rd_bass
+    beq bass_same
+    sta v3_bass_note
+bass_same:
+    ldx rd_v3
+    beq v3_no_drum
+    cpx #4
+    bcs v3_no_drum
+    jmp start_drum
+v3_no_drum:
+    lda rd_bass
+    beq v3_done
+    lda #0
+    sta v3_drum_active
+    jmp restore_bass
+v3_done:
+    rts
+
+// ------------------------------------------------------------------------------
+// Drums: X = 1 kick, 2 snare, 3 hat
+// ------------------------------------------------------------------------------
+start_drum:
+    stx v3_drum_type
+    lda drum_start-1,x
+    sta v3_drum_pos
+    lda drum_ad-1,x
+    sta SID_V3_AD
+    lda #$00
+    sta SID_V3_SR
+    sta SID_V3_FREQ_LO
+    sta SID_V3_PW_LO
+    lda #$08
+    sta SID_V3_PW_HI
+    lda #1
+    sta v3_drum_active
+
+    // Kick the spectrum where this drum lives
+    lda drum_spec_lvl-1,x
+    sta inj_arg
+    lda drum_spec_col-1,x
+    tax
+    lda inj_arg
+    jsr inject_peak
+
+    lda v3_drum_type
+    cmp #2
+    bne sd_play
+    lda #3
+    sta border_flash            // snare: border flash
+sd_play:
+    jmp drum_frame
+
+update_drum:
+    lda v3_drum_active
+    bne drum_frame
+    rts
+
+drum_frame:
+    ldx v3_drum_pos
+    lda drum_wave,x
+    beq drum_end
+    pha
+    lda drum_freq,x
+    sta SID_V3_FREQ_HI
+    pla
+    sta SID_V3_CTRL
+    inc v3_drum_pos
+    rts
+drum_end:
+    lda #0
+    sta v3_drum_active
+    // fall through: bring the bass back
+
 restore_bass:
-    ldx v3_active_bass
-    beq silence_bass
+    ldx v3_bass_note
+    beq rb_done
     lda sid_freq_lo,x
     sta SID_V3_FREQ_LO
     lda sid_freq_hi,x
     sta SID_V3_FREQ_HI
-    lda #$04
+    lda #BASS_AD
     sta SID_V3_AD
-    lda #$72
+    lda #BASS_SR
     sta SID_V3_SR
     lda #$41
     sta SID_V3_CTRL
-    lda #0
-    sta SID_V3_PW_LO
-    lda #$06
-    sta SID_V3_PW_HI
-    lda #12
-    sta v3_vu_val
-    rts
-silence_bass:
-    lda #0
-    sta SID_V3_CTRL
-    rts
-trigger_kick:
-    lda #1
-    sta v3_drum_type
-    lda #3
-    sta v3_drum_timer
-    lda #$18
-    sta SID_V3_FREQ_HI
-    lda #$11
-    jmp start_drum
-trigger_snare:
-    lda #2
-    sta v3_drum_type
-    lda #3
-    sta v3_drum_timer
-    lda #$24
-    sta SID_V3_FREQ_HI
-    lda #1
-    sta VIC_BORDER
-    lda #2
-    sta border_flash
-    lda #$81
-    jmp start_drum
-trigger_hat:
-    lda #3
-    sta v3_drum_type
-    lda #1
-    sta v3_drum_timer
-    lda #$70
-    sta SID_V3_FREQ_HI
-    lda #$81
-start_drum:
-    pha
-    lda #0
-    sta SID_V3_FREQ_LO
-    lda #$03
-    sta SID_V3_AD
-    lda #$a0
-    sta SID_V3_SR
-    pla
-    sta SID_V3_CTRL
-    lda #16
-    sta v3_vu_val
+rb_done:
     rts
 
+// ------------------------------------------------------------------------------
+// Lead: pulse-width sweep, saw->pulse wavetable, pitch-scaled vibrato
+// ------------------------------------------------------------------------------
+update_lead:
+    lda v1_pw_dir
+    bne pw1_down
+    clc
+    lda v1_pw_lo
+    adc #$30
+    sta v1_pw_lo
+    lda v1_pw_hi
+    adc #$00
+    sta v1_pw_hi
+    cmp #$0c
+    bcc pw1_store
+    lda #1
+    sta v1_pw_dir
+    jmp pw1_store
+pw1_down:
+    sec
+    lda v1_pw_lo
+    sbc #$30
+    sta v1_pw_lo
+    lda v1_pw_hi
+    sbc #$00
+    sta v1_pw_hi
+    cmp #$04
+    bcs pw1_store
+    lda #0
+    sta v1_pw_dir
+pw1_store:
+    lda v1_pw_lo
+    sta SID_V1_PW_LO
+    lda v1_pw_hi
+    sta SID_V1_PW_HI
 
-// ==============================================================================
-// 50Hz Voice 1 Vibrato (16-bit safe)
-// ==============================================================================
-update_v1_vibrato:
-    lda v1_note_idx
-    beq vib_done
-    lda v1_vib_counter
-    cmp #12
-    bcs vibrato_ready
-    inc v1_vib_counter
-vibrato_ready:
-    lda v1_vib_counter
-    cmp #12             // Delayed vibrato leaves short vocal notes clear
-    bcc vib_done
-    lda #$01
-    sta v1_vib_active
+    lda v1_note
+    beq lead_done
 
-    // Advance vibrato sine phase
+    lda v1_frames
+    cmp #$f0
+    bcs lead_frames_ok
+    inc v1_frames
+lead_frames_ok:
+    lda v1_frames
+    cmp #3
+    bcc lead_saw
+    lda #$40                    // pulse body
+    jmp lead_set_wave
+lead_saw:
+    lda #$20                    // sawtooth attack
+lead_set_wave:
+    sta v1_wave
+    ora v1_gate
+    sta SID_V1_CTRL
+
+    lda v1_frames
+    cmp #VIB_DELAY
+    bcc lead_done
     inc v1_vib_phase
     lda v1_vib_phase
     and #$07
     tax
-    lda v1_base_freq_lo
+    lda vib_dir,x
+    bne vib_down
     clc
-    adc vib_table_lo,x
+    lda v1_vib_lo
+    adc v1_vib_depth
+    sta v1_vib_lo
+    lda v1_vib_hi
+    adc #0
+    sta v1_vib_hi
+    jmp vib_apply
+vib_down:
+    sec
+    lda v1_vib_lo
+    sbc v1_vib_depth
+    sta v1_vib_lo
+    lda v1_vib_hi
+    sbc #0
+    sta v1_vib_hi
+vib_apply:
+    clc
+    lda v1_base_lo
+    adc v1_vib_lo
     sta SID_V1_FREQ_LO
-    lda v1_base_freq_hi
-    adc vib_table_hi,x
+    lda v1_base_hi
+    adc v1_vib_hi
     sta SID_V1_FREQ_HI
-vib_done:
+lead_done:
     rts
 
-vib_table_lo:
-    .byte $00, $01, $02, $01, $00, $ff, $fe, $ff
-vib_table_hi:
-    .byte $00, $00, $00, $00, $00, $ff, $ff, $ff
+// Triangle: +,+,-,-,-,-,+,+  -> offsets d,2d,d,0,-d,-2d,-d,0
+vib_dir:
+    .byte 0, 0, 0, 1, 1, 1, 1, 0
 
-// ==============================================================================
-// Check if next step triggers a new note; if so, clear gate for articulation
-// ==============================================================================
-check_v1_gate_cut:
-    lda step_lo
-    clc
-    adc #$01
-    sta temp_next_lo
-    lda step_hi
-    adc #$00
-    sta temp_next_hi
-
-    // If next step >= TOTAL_STEPS (320), wrap to 0
-    cmp #>TOTAL_STEPS
-    bne next_step_wrap_ok
-    lda temp_next_lo
-    cmp #<TOTAL_STEPS
-    bne next_step_wrap_ok
-    lda #$00
-    sta temp_next_lo
-    sta temp_next_hi
-next_step_wrap_ok:
-
-    // Fetch next step's v1 note
-    lda temp_next_hi
-    beq next_page_0
-    cmp #$01
-    bne next_page_2
-    ldx temp_next_lo
-    lda v1_seq+256,x
-    jmp check_note_val
-next_page_2:
-    ldx temp_next_lo
-    lda v1_seq+512,x
-    jmp check_note_val
-next_page_0:
-    ldx temp_next_lo
-    lda v1_seq,x
-
-check_note_val:
-    beq gate_cut_done   // If next note is 0 (sustain), keep gate on!
-    lda #$20            // Next step has a new note or OFF: Gate OFF!
-    sta SID_V1_CTRL
-gate_cut_done:
-    rts
-
-// ==============================================================================
-// 50Hz Voice 2 Chord Arpeggio & Pulse Width Modulation
-// ==============================================================================
-// Reuse the next-step index calculated by check_v1_gate_cut. Only
-// articulate voice 3 when an actual bass or drum event is approaching.
-check_v3_gate_cut:
-    ldx temp_next_lo
-    lda temp_next_hi
-    beq v3_cut_page0
-    lda v3_seq+256,x
-    ora bass_seq+256,x
-    jmp v3_cut_test
-v3_cut_page0:
-    lda v3_seq,x
-    ora bass_seq,x
-v3_cut_test:
-    beq v3_cut_done
-    lda #0
-    sta SID_V3_SR
-    sta SID_V3_CTRL
-v3_cut_done:
-    rts
-
-update_v2_chords_pwm:
-    // 1. Dynamic PWM Sweep (Shimmering analog chorus)
-    inc pwm_lfo_idx
-    lda pwm_lfo_idx
-    and #$3f            // 0..63
+// ------------------------------------------------------------------------------
+// Chords: PWM sweep + 50Hz triad arpeggio
+// ------------------------------------------------------------------------------
+update_chords:
+    inc v2_pwm_idx
+    lda v2_pwm_idx
+    and #$3f
     tax
     lda pwm_table_lo,x
     sta SID_V2_PW_LO
     lda pwm_table_hi,x
     sta SID_V2_PW_HI
 
-    // 2. 50Hz Fast Arpeggiator (Cycles Root -> 3rd -> 5th every frame!)
-    lda v2_active_chord
-    beq arp_done
-    tay
+    ldy v2_chord
+    beq chords_done
     lda chord_offset,y
     clc
     adc v2_arp_phase
     tax
     lda chord_triads,x
+    sta v2_cur_note
     tax
     lda sid_freq_lo,x
     sta SID_V2_FREQ_LO
     lda sid_freq_hi,x
     sta SID_V2_FREQ_HI
-
-    // Advance arpeggio phase (0, 1, 2)
-    inc v2_arp_phase
-    lda v2_arp_phase
-    cmp #$03
-    bcc arp_done
-    lda #$00
-    sta v2_arp_phase
-
-arp_done:
+    ldx v2_arp_phase
+    inx
+    cpx #3
+    bcc arp_store
+    ldx #0
+arp_store:
+    stx v2_arp_phase
+chords_done:
     rts
 
 chord_offset:
@@ -576,582 +693,865 @@ chord_triads:
     .byte 41, 44, 48    // Fm
     .byte 34, 37, 41    // Bbm
 
-
-// ==============================================================================
-// 50Hz Voice 3 Drum State Machine (Restores Bass after hits)
-// ==============================================================================
-update_v3_drums:
-    lda v3_drum_timer
-    beq drums_done
-    dec v3_drum_timer
-    beq drum_finished
-    ldx v3_drum_timer
-    lda v3_drum_type
-    cmp #1
-    bne snare_slide
-    // SID pitch registers are WRITE ONLY: sweep from a RAM/ROM table.
-    lda kick_pitch_hi,x
-    sta SID_V3_FREQ_HI
+// ------------------------------------------------------------------------------
+// Bass: slow pulse-width drift (only while no drum owns the voice)
+// ------------------------------------------------------------------------------
+update_bass_pw:
+    lda v3_drum_active
+    bne bpw_done
+    lda v2_pwm_idx
+    clc
+    adc #32
+    lsr
+    and #$3f
+    tax
+    lda pwm_table_lo,x
+    sta SID_V3_PW_LO
+    lda pwm_table_hi,x
+    sta SID_V3_PW_HI
+bpw_done:
     rts
-snare_slide:
-    cmp #2
-    bne drums_done
-    lda snare_pitch_hi,x
-    sta SID_V3_FREQ_HI
-drums_done:
-    rts
-drum_finished:
-    jmp restore_bass
-kick_pitch_hi:
-    .byte $00,$02,$07
-snare_pitch_hi:
-    .byte $00,$0c,$18
 
-// ==============================================================================
-// 50Hz Analog Resonant Filter Sweep
-// ==============================================================================
+// ------------------------------------------------------------------------------
+// Filter: slow LFO sweep + decaying envelope on every chord hit
+// ------------------------------------------------------------------------------
 update_filter:
     inc filter_lfo
     lda filter_lfo
-    and #$7f
+    lsr
     tax
     lda filter_table,x
+    clc
+    adc filter_env
+    bcc flt_store
+    lda #$ff
+flt_store:
     sta SID_FLT_HI
     sta filter_cutoff
+    lda filter_env
+    sec
+    sbc #3
+    bcs flt_env_store
+    lda #0
+flt_env_store:
+    sta filter_env
+    rts
+
+// ------------------------------------------------------------------------------
+// Envelope models for the meters (0..127). Voice 3 reads the real ENV3.
+// ------------------------------------------------------------------------------
+update_energy:
+    lda v1_gate
+    beq e1_release
+    lda v1_energy
+    cmp #96
+    bcc e1_done
+    sbc #2
+    sta v1_energy
+    jmp e1_done
+e1_release:
+    lda v1_energy
+    sec
+    sbc #5
+    bcs e1_store
+    lda #0
+e1_store:
+    sta v1_energy
+e1_done:
+    lda v2_gate
+    beq e2_release
+    lda v2_energy
+    cmp #56
+    bcc e2_done
+    sbc #5
+    sta v2_energy
+    jmp e2_done
+e2_release:
+    lda v2_energy
+    sec
+    sbc #12
+    bcs e2_store
+    lda #0
+e2_store:
+    sta v2_energy
+e2_done:
+    lda SID_ENV3
+    lsr
+    sta v3_energy
     rts
 
 // ==============================================================================
-// 50Hz Visualizer: VU Meters, Cassette Tape, Radio Waves & Lyrics
+// VISUALS
 // ==============================================================================
-update_visualizer:
-    // Decay VU meters
-    lda v1_vu_val
-    beq v1_vu_zero
-    dec v1_vu_val
-v1_vu_zero:
-    lda v2_vu_val
-    beq v2_vu_zero
-    dec v2_vu_val
-v2_vu_zero:
-    lda v3_vu_val
-    beq v3_vu_zero
-    dec v3_vu_val
-v3_vu_zero:
+update_visuals:
+    jsr update_border
+    jsr update_header
+    jsr update_position
+    jsr update_channels
+    jsr update_spectrum
+    rts
 
-    // Draw Voice 1 VU Bar (Row 7, Column 18)
-    ldx v1_vu_val
-    lda #$07            // Row 7
-    jsr draw_horizontal_bar
+update_border:
+    ldx border_flash
+    lda flash_colors,x
+    sta VIC_BORDER
+    txa
+    beq ub_done
+    dec border_flash
+ub_done:
+    rts
 
-    // Draw Voice 2 VU Bar (Row 10, Column 18)
-    ldx v2_vu_val
-    lda #$0a            // Row 10
-    jsr draw_horizontal_bar
-
-    // Draw Voice 3 VU Bar (Row 13, Column 18)
-    ldx v3_vu_val
-    lda #$0d            // Row 13
-    jsr draw_horizontal_bar
-
-    // Draw Filter Bar (Row 16, Column 18)
-    lda filter_cutoff
-    lsr
-    lsr
-    lsr
-    lsr                 // 0..15
-    tax
-    lda #$10            // Row 16
-    jsr draw_horizontal_bar
-
-    // Animate Rotating Cassette Tape Spokes (Row 18)
+// ------------------------------------------------------------------------------
+// Rainbow bands (rows 0 and 3, opposite directions) + title light sweep
+// ------------------------------------------------------------------------------
+update_header:
     inc anim_frame
     lda anim_frame
     lsr
-    lsr
-    and #$03            // 0..3
-    tax
-    lda cassette_spokes,x
-    sta SCREEN_RAM + 18*40 + 9
-    sta SCREEN_RAM + 18*40 + 30
+    and #$0f
+    sta band_phase
+    tay
+    ldx #0
+uh_band0:
+    lda band_colors,y
+    sta COLOR_RAM + 0*40,x
+    iny
+    inx
+    cpx #40
+    bne uh_band0
 
-    // Animate Radio Tower Broadcast Waves (Row 22)
+    lda #16
+    sec
+    sbc band_phase
+    tay
+    ldx #0
+uh_band3:
+    lda band_colors,y
+    sta COLOR_RAM + 3*40,x
+    iny
+    inx
+    cpx #40
+    bne uh_band3
+
     lda anim_frame
     lsr
-    lsr
-    lsr
-    and #$03
-    tax
-    lda wave_chars_left,x
-    sta SCREEN_RAM + 22*40 + 9
-    sta SCREEN_RAM + 22*40 + 10
-    lda wave_chars_right,x
-    sta SCREEN_RAM + 22*40 + 29
-    sta SCREEN_RAM + 22*40 + 30
-
-    // Update Current Section Banner & Lyrics (Row 20)
-    jsr update_section_display
-
-    rts
-
-// Draw horizontal VU bar using Zero Page Pointer ($FB/$FC)
-// Accumulator = Row (0..24), X register = VU level (0..16)
-draw_horizontal_bar:
+    and #$3f
+    eor #$3f
     tay
-    lda row_screen_lo,y
-    clc
-    adc #18
-    sta ZP_PTR_LO
-    lda row_screen_hi,y
-    adc #$00
-    sta ZP_PTR_HI
-
-    // Draw active filled blocks ($a0) up to X, dim dashes ($2d) for rest
-    ldy #$00
-bar_fill_loop:
-    cpx #$00
-    beq bar_clear
-    lda #$a0            // Solid block
-    sta (ZP_PTR_LO),y
-    dex
+    ldx #0
+uh_title:
+    lda shine_strip,y
+    sta COLOR_RAM + 1*40,x
     iny
-    cpy #16
-    bcc bar_fill_loop
+    inx
+    cpx #40
+    bne uh_title
     rts
 
-bar_clear:
-    lda #$2d            // Dim dash '-'
-    sta (ZP_PTR_LO),y
-    iny
-    cpy #16
-    bcc bar_clear
-    rts
-
-cassette_spokes:
-    .byte $2d, $6d, $7c, $2f   // '-', '\', '|', '/' rotating spokes
-
-wave_chars_left:
-    .byte $20, $20, $28, $28
-wave_chars_right:
-    .byte $20, $29, $29, $20
-
-// ==============================================================================
-// Section Banner & Lyrics Display (Row 20)
-// ==============================================================================
-update_section_display:
-    // Bar Index = (step_hi * 16) + (step_lo >> 4)
+// ------------------------------------------------------------------------------
+// Section name, score bar number, beat dots, song progress line
+// ------------------------------------------------------------------------------
+update_position:
     lda step_lo
     lsr
     lsr
     lsr
-    lsr                 // High nibble of step_lo (0..15)
-    sta temp_bar
-
-    lda step_hi
-    beq bar_hi_done
-    cmp #$01
-    bne bar_hi_2
-    lda temp_bar
+    lsr
+    ldx step_hi
+    beq up_bar_ok
     clc
     adc #16
-    sta temp_bar
-    jmp bar_hi_done
-bar_hi_2:
-    lda temp_bar
-    clc
-    adc #32
-    sta temp_bar
-bar_hi_done:
+up_bar_ok:
+    sta cur_bar
 
-    ldx temp_bar
-    cpx #20
-    bcc bar_idx_valid
-    ldx #$00
-bar_idx_valid:
-    lda section_table,x
-    cmp current_section_id
-    beq sec_disp_done
-    sta current_section_id
-
-    // Setup zero page pointer to lyric string
     tax
-    lda sec_str_ptrs_lo,x
-    sta ZP_PTR_LO
-    lda sec_str_ptrs_hi,x
-    sta ZP_PTR_HI
-
-    ldy #$00
-print_sec_loop:
-    lda (ZP_PTR_LO),y
-    beq sec_pad_loop
-    sta SCREEN_RAM + 20*40 + 2,y
-    lda #$01            // Bright White text
-    sta COLOR_RAM + 20*40 + 2,y
+    lda bar_section,x
+    cmp shown_section
+    beq up_sec_same
+    sta shown_section
+    tax
+    lda section_name_off,x
+    tax
+    ldy #0
+up_sec_loop:
+    lda section_names,x
+    sta SCREEN_RAM + 5*40 + 1,y
+    inx
     iny
-    cpy #36
-    bcc print_sec_loop
-    rts
+    cpy #10
+    bne up_sec_loop
+up_sec_same:
 
-sec_pad_loop:
-    // Pad remaining row with spaces
-    cpy #36
-    bcs sec_disp_done
-    lda #$20
-    sta SCREEN_RAM + 20*40 + 2,y
-    iny
-    jmp sec_pad_loop
+    ldx cur_bar
+    lda score_bar_tens,x
+    sta SCREEN_RAM + 5*40 + 17
+    lda score_bar_ones,x
+    sta SCREEN_RAM + 5*40 + 18
 
-sec_disp_done:
-    rts
+    lda step_lo
+    lsr
+    lsr
+    and #$03
+    sta cur_beat
+    ldx #3
+up_beat_loop:
+    ldy beat_col,x
+    cpx cur_beat
+    bne up_beat_dim
+    lda #$51                    // filled circle
+    sta SCREEN_RAM + 5*40,y
+    lda beat_lit,x
+    sta COLOR_RAM + 5*40,y
+    jmp up_beat_next
+up_beat_dim:
+    lda #$57                    // hollow circle
+    sta SCREEN_RAM + 5*40,y
+    lda #$0b
+    sta COLOR_RAM + 5*40,y
+up_beat_next:
+    dex
+    bpl up_beat_loop
 
-// ==============================================================================
-// Draw Static Title Screen Layout
-// ==============================================================================
-.encoding "screencode_upper"
-draw_title_screen:
-    // Header borders and text
-    ldx #$00
-draw_hdr_loop:
-    lda hdr_line1,x
-    beq hdr1_done
-    sta SCREEN_RAM + 0*40,x
-    lda #$07            // Yellow
-    sta COLOR_RAM + 0*40,x
-    inx
-    bne draw_hdr_loop
-hdr1_done:
-
-    ldx #$00
-draw_title_loop:
-    lda title_text,x
-    beq title_done
-    sta SCREEN_RAM + 1*40,x
-    lda #$01            // Bright White
-    sta COLOR_RAM + 1*40,x
-    inx
-    bne draw_title_loop
-title_done:
-
-    ldx #$00
-draw_sub_loop:
-    lda sub_text,x
-    beq sub_done
-    sta SCREEN_RAM + 2*40,x
-    lda #$0e            // Light Blue
-    sta COLOR_RAM + 2*40,x
-    inx
-    bne draw_sub_loop
-sub_done:
-
-    ldx #$00
-draw_sid_loop:
-    lda sid_text,x
-    beq sid_done
-    sta SCREEN_RAM + 3*40,x
-    lda #$03            // Cyan
-    sta COLOR_RAM + 3*40,x
-    inx
-    bne draw_sid_loop
-sid_done:
-
-    ldx #$00
-draw_sep_loop:
-    lda sep_line,x
-    beq sep_done
-    sta SCREEN_RAM + 4*40,x
-    lda #$0f            // Light Grey
-    sta COLOR_RAM + 4*40,x
-    inx
-    bne draw_sep_loop
-sep_done:
-
-    // Channel Telemetry Labels
-    jsr print_labels
-    rts
-
-print_labels:
-    // Row 6: VOICE 1 [LEAD MELODY]
-    ldx #0
-l1_loop:
-    lda lbl_v1,x
-    beq l1_done
-    sta SCREEN_RAM + 6*40 + 1,x
-    lda #$01            // White
-    sta COLOR_RAM + 6*40 + 1,x
-    inx
-    bne l1_loop
-l1_done:
-
-    // Set Color RAM for Row 7 VU Meter: Green
-    ldx #0
-v1_col_loop:
-    lda #$05            // Green
-    sta COLOR_RAM + 7*40 + 18,x
-    inx
-    cpx #16
-    bcc v1_col_loop
-
-    // Row 9: VOICE 2 [CHORDS & PWM]
-    ldx #0
-l2_loop:
-    lda lbl_v2,x
-    beq l2_done
-    sta SCREEN_RAM + 9*40 + 1,x
-    lda #$0e            // Light Blue
-    sta COLOR_RAM + 9*40 + 1,x
-    inx
-    bne l2_loop
-l2_done:
-
-    // Set Color RAM for Row 10 VU Meter: Yellow
-    ldx #0
-v2_col_loop:
-    lda #$07            // Yellow
-    sta COLOR_RAM + 10*40 + 18,x
-    inx
-    cpx #16
-    bcc v2_col_loop
-
-    // Row 12: VOICE 3 [BASS & DRUMS]
-    ldx #0
-l3_loop:
-    lda lbl_v3,x
-    beq l3_done
-    sta SCREEN_RAM + 12*40 + 1,x
-    lda #$07            // Yellow
-    sta COLOR_RAM + 12*40 + 1,x
-    inx
-    bne l3_loop
-l3_done:
-
-    // Set Color RAM for Row 13 VU Meter: Red
-    ldx #0
-v3_col_loop:
-    lda #$02            // Red
-    sta COLOR_RAM + 13*40 + 18,x
-    inx
-    cpx #16
-    bcc v3_col_loop
-
-    // Row 15: ANALOG RESONANT FILTER
-    ldx #0
-l4_loop:
-    lda lbl_flt,x
-    beq l4_done
-    sta SCREEN_RAM + 15*40 + 1,x
-    lda #$03            // Cyan
-    sta COLOR_RAM + 15*40 + 1,x
-    inx
-    bne l4_loop
-l4_done:
-
-    // Set Color RAM for Row 16 VU Meter: Cyan
-    ldx #0
-flt_col_loop:
-    lda #$03            // Cyan
-    sta COLOR_RAM + 16*40 + 18,x
-    inx
-    cpx #16
-    bcc flt_col_loop
-
-    // Row 18: Cassette tape frame
-    ldx #0
-tape_loop:
-    lda tape_frame,x
-    beq tape_done
-    sta SCREEN_RAM + 18*40 + 2,x
+    // progress = bar*2 + half-bar (0..39)
+    lda cur_bar
+    asl
+    sta prog_tmp
+    lda step_lo
+    and #$08
+    beq up_prog_half
+    inc prog_tmp
+up_prog_half:
+    lda prog_tmp
+    cmp shown_progress
+    beq up_done
+    sta shown_progress
+    ldx #39
+up_prog_loop:
+    cpx shown_progress
+    beq up_prog_head
+    bcc up_prog_past
+    lda #$40
+    sta SCREEN_RAM + 6*40,x
+    lda #$0b
+    sta COLOR_RAM + 6*40,x
+    jmp up_prog_next
+up_prog_past:
+    lda #$40
+    sta SCREEN_RAM + 6*40,x
     lda #$0e
-    sta COLOR_RAM + 18*40 + 2,x
-    inx
-    bne tape_loop
-tape_done:
-
-    // Row 22: Radio broadcast tower
-    ldx #0
-tower_loop:
-    lda tower_text,x
-    beq tower_done
-    sta SCREEN_RAM + 22*40 + 0,x
-    lda #$07
-    sta COLOR_RAM + 22*40 + 0,x
-    inx
-    bne tower_loop
-tower_done:
-
-    // Row 24: Footer
-    ldx #0
-foot_loop:
-    lda footer_text,x
-    beq foot_done
-    sta SCREEN_RAM + 24*40,x
-    lda #$0d            // Light Green
-    sta COLOR_RAM + 24*40,x
-    inx
-    bne foot_loop
-foot_done:
+    sta COLOR_RAM + 6*40,x
+    jmp up_prog_next
+up_prog_head:
+    lda #$51
+    sta SCREEN_RAM + 6*40,x
+    lda #$01
+    sta COLOR_RAM + 6*40,x
+up_prog_next:
+    dex
+    bpl up_prog_loop
+up_done:
     rts
 
-// Static Screen Text Strings
-hdr_line1:
-    .text "========================================"
-    .byte 0
-title_text:
-    .text "      VIDEO KILLED THE RADIO STAR       "
-    .byte 0
-sub_text:
-    .text "          THE BUGGLES  (1979)           "
-    .byte 0
-sid_text:
-    .text "    D-FLAT MAJOR / 131 BPM / SID        "
-    .byte 0
-sep_line:
-    .text "----------------------------------------"
-    .byte 0
+// ------------------------------------------------------------------------------
+// Channel strip: names, VU bars, label lighting
+// ------------------------------------------------------------------------------
+update_channels:
+    // ---- lead (row 8)
+    ldx v1_note
+    bne uc_lead_name
+    lda #$2d
+    sta SCREEN_RAM + 8*40 + NAME_X
+    sta SCREEN_RAM + 8*40 + NAME_X + 1
+    sta SCREEN_RAM + 8*40 + NAME_X + 2
+    jmp uc_lead_bar
+uc_lead_name:
+    PutNote(8)
+uc_lead_bar:
+    lda v1_energy
+    ldy #8
+    jsr draw_hbar
+    lda v1_energy
+    lsr
+    lsr
+    lsr
+    lsr
+    tax
+    lda ramp_lead,x
+    PaintStrip(8)
 
-lbl_v1:
-    .text "CH1 LEAD : SAW + VIBRATO"
-    .byte 0
-lbl_v2:
-    .text "CH2 CHORD: ARPEGGIO + PWM"
-    .byte 0
-lbl_v3:
-    .text "CH3: SCORED BASS + DRUMS"
-    .byte 0
-lbl_flt:
-    .text "ANALOG FLT: 12DB LOW-PASS"
-    .byte 0
+    // ---- chords (row 9)
+    lda v2_chord
+    asl
+    asl
+    tax
+    lda chord_names,x
+    sta SCREEN_RAM + 9*40 + NAME_X
+    lda chord_names+1,x
+    sta SCREEN_RAM + 9*40 + NAME_X + 1
+    lda chord_names+2,x
+    sta SCREEN_RAM + 9*40 + NAME_X + 2
+    lda chord_names+3,x
+    sta SCREEN_RAM + 9*40 + NAME_X + 3
+    lda v2_energy
+    ldy #9
+    jsr draw_hbar
+    lda v2_energy
+    lsr
+    lsr
+    lsr
+    lsr
+    tax
+    lda ramp_chord,x
+    PaintStrip(9)
 
-tape_frame:
-    .text "  [ ( * ) == CASSETTE TAPE == ( * ) ]  "
-    .byte 0
+    // ---- bass / drums (row 10)
+    lda v3_drum_active
+    beq uc_bass_name
+    lda v3_drum_type
+    asl
+    asl
+    tax
+    lda drum_names-4,x
+    sta SCREEN_RAM + 10*40 + NAME_X
+    lda drum_names-3,x
+    sta SCREEN_RAM + 10*40 + NAME_X + 1
+    lda drum_names-2,x
+    sta SCREEN_RAM + 10*40 + NAME_X + 2
+    lda drum_names-1,x
+    sta SCREEN_RAM + 10*40 + NAME_X + 3
+    jmp uc_bass_bar
+uc_bass_name:
+    ldx v3_bass_note
+    PutNote(10)
+    lda #$20
+    sta SCREEN_RAM + 10*40 + NAME_X + 3
+uc_bass_bar:
+    lda v3_energy
+    ldy #10
+    jsr draw_hbar
+    lda v3_energy
+    lsr
+    lsr
+    lsr
+    lsr
+    tax
+    lda ramp_bass,x
+    PaintStrip(10)
 
-tower_text:
-    .text "  (( . ))       RADIO STAR       (( . ))  "
-    .byte 0
+    // ---- filter (row 11): "$xx" cutoff + bar
+    lda #$24
+    sta SCREEN_RAM + 11*40 + NAME_X
+    lda filter_cutoff
+    lsr
+    lsr
+    lsr
+    lsr
+    tax
+    lda hex_digits,x
+    sta SCREEN_RAM + 11*40 + NAME_X + 1
+    lda filter_cutoff
+    and #$0f
+    tax
+    lda hex_digits,x
+    sta SCREEN_RAM + 11*40 + NAME_X + 2
+    lda filter_cutoff
+    lsr
+    ldy #11
+    jmp draw_hbar
 
-footer_text:
-    .text "            DEMO BY ASTENG88            "
-    .byte 0
+// A = level 0..127, Y = screen row. 16 cells with 1/8-cell resolution.
+draw_hbar:
+    sta hb_level
+    lda row_lo,y
+    clc
+    adc #VU_X
+    sta ZP_PTR
+    lda row_hi,y
+    adc #0
+    sta ZP_PTR+1
+    lda hb_level
+    lsr
+    lsr
+    lsr
+    sta hb_full
+    ldy #0
+hb_full_loop:
+    cpy hb_full
+    beq hb_partial
+    lda #$a0
+    sta (ZP_PTR),y
+    iny
+    bne hb_full_loop
+hb_partial:
+    lda hb_level
+    and #$07
+    tax
+    lda hbar_chars,x
+    sta (ZP_PTR),y
+    iny
+    lda #$20
+hb_clear:
+    cpy #16
+    bcs hb_done
+    sta (ZP_PTR),y
+    iny
+    bne hb_clear
+hb_done:
+    rts
 
-// Section Lyric Strings
-sec_str_0:
-    .text "SCORE ARRANGEMENT / D-FLAT MAJOR"
-    .byte 0
-sec_str_1:
-    .text "PIANO SCORE ADAPTED FOR THREE VOICES"
-    .byte 0
-sec_str_2:
-    .text "VERSE / SCORE BARS 10-15"
-    .byte 0
-sec_str_3:
-    .text "VOCAL RESPONSE / SCORE BARS 16-17"
-    .byte 0
-sec_str_4:
-    .text "D-FLAT MAJOR / 131 BPM"
-    .byte 0
-sec_str_5:
-    .text "BUILD / SCORE BARS 24-27"
-    .byte 0
-sec_str_6:
-    .text "CHORUS / SCORE BARS 28-33"
-    .byte 0
-sec_str_7:
-    .text "TURNAROUND / SCORE BARS 34-35"
-    .byte 0
+// ------------------------------------------------------------------------------
+// Pitch spectrum: gravity, inject each voice at its pitch, draw with mirror
+// ------------------------------------------------------------------------------
+update_spectrum:
+    ldx #SPEC_COLS-1
+us_decay:
+    lda spec_h,x
+    sec
+    sbc #2
+    bcs us_decay_store
+    lda #0
+us_decay_store:
+    sta spec_h,x
+    dex
+    bpl us_decay
 
-sec_str_ptrs_lo:
-    .byte <sec_str_0, <sec_str_1, <sec_str_2, <sec_str_3
-    .byte <sec_str_4, <sec_str_5, <sec_str_6, <sec_str_7
+    ldx v1_note
+    beq us_chord
+    lda note_col,x
+    tax
+    lda v1_energy
+    lsr
+    jsr inject_peak
+us_chord:
+    ldx v2_chord
+    beq us_bass
+    ldx v2_cur_note
+    lda note_col,x
+    tax
+    lda v2_energy
+    lsr
+    jsr inject_peak
+us_bass:
+    lda v3_drum_active
+    bne us_draw
+    ldx v3_bass_note
+    beq us_draw
+    lda note_col,x
+    tax
+    lda v3_energy
+    lsr
+    jsr inject_peak
 
-sec_str_ptrs_hi:
-    .byte >sec_str_0, >sec_str_1, >sec_str_2, >sec_str_3
-    .byte >sec_str_4, >sec_str_5, >sec_str_6, >sec_str_7
+us_draw:
+    ldx #SPEC_COLS-1
+us_col:
+    ldy spec_h,x
+    .for (var r=0; r<8; r++) {
+        lda spec_lut + r*65,y
+        sta SCREEN_RAM + (SPEC_BOTTOM-r)*40 + SPEC_X,x
+    }
+    .for (var r=0; r<2; r++) {
+        lda refl_lut + r*65,y
+        sta SCREEN_RAM + (SPEC_BOTTOM+1+r)*40 + SPEC_X,x
+    }
+    dex
+    bpl us_col
+    rts
 
-// Sections in this compact arrangement: score 10-17, 24-27, 28-35.
-section_table:
-    .byte 2,2,2,2,2,2,3,3,5,5,5,5,6,6,6,6,6,6,7,7
+// A = level (0..64), X = centre column. Raises a 5-column peak.
+inject_peak:
+    sta inj_level
+    txa
+    sec
+    sbc #2
+    sta inj_col
+    ldy #0
+ip_loop:
+    ldx inj_col
+    cpx #SPEC_COLS
+    bcs ip_next
+    lda inj_level
+    sec
+    sbc spec_falloff,y
+    bcc ip_next
+    cmp spec_h,x
+    bcc ip_next
+    sta spec_h,x
+ip_next:
+    inc inj_col
+    iny
+    cpy #5
+    bne ip_loop
+    rts
+
+spec_falloff:
+    .byte 24, 10, 0, 10, 24
+
+// ------------------------------------------------------------------------------
+// Smooth scroller (row 24)
+// ------------------------------------------------------------------------------
+update_scroller:
+    lda scroll_x
+    sec
+    sbc #SCROLL_SPEED
+    bpl sc_store
+    and #$07
+    sta scroll_x
+    ldx #0
+sc_shift:
+    lda SCREEN_RAM + SCROLL_ROW*40 + 1,x
+    sta SCREEN_RAM + SCROLL_ROW*40,x
+    inx
+    cpx #39
+    bne sc_shift
+sc_fetch:
+    lda scroll_text             // operand is self-modified
+    bne sc_put
+    lda #<scroll_text
+    sta sc_fetch+1
+    lda #>scroll_text
+    sta sc_fetch+2
+    jmp sc_fetch
+sc_put:
+    sta SCREEN_RAM + SCROLL_ROW*40 + 39
+    inc sc_fetch+1
+    bne sc_done
+    inc sc_fetch+2
+sc_done:
+    rts
+sc_store:
+    sta scroll_x
+    rts
 
 // ==============================================================================
-// State Variables & Telemetry
+// STATIC SCREEN
 // ==============================================================================
-tempo_lo:           .byte 0
-tempo_hi:           .byte 0
-step_lo:            .byte $00
-step_hi:            .byte $00
-temp_bar:           .byte $00
-temp_next_lo:       .byte $00
-temp_next_hi:       .byte $00
+build_screen:
+    ldx #39
+bs_rows:
+    lda #$62                    // lower half block
+    sta SCREEN_RAM + 0*40,x
+    lda #$e2                    // upper half block
+    sta SCREEN_RAM + 3*40,x
+    dex
+    bpl bs_rows
 
-cur_v1_note:        .byte $00
-cur_v2_chord:       .byte $00
-cur_v3_event:       .byte $00
-cur_bass_note:      .byte 0
+    ldx #15
+bs_vu:
+    lda vu_gradient,x
+    sta COLOR_RAM + 8*40 + VU_X,x
+    sta COLOR_RAM + 9*40 + VU_X,x
+    sta COLOR_RAM + 10*40 + VU_X,x
+    lda filter_gradient,x
+    sta COLOR_RAM + 11*40 + VU_X,x
+    dex
+    bpl bs_vu
 
-v1_note_idx:        .byte $00
-v1_base_freq_lo:    .byte $00
-v1_base_freq_hi:    .byte $00
-v1_vib_counter:     .byte $00
-v1_vib_phase:       .byte $00
-v1_vib_active:      .byte $00
+    ldx #SPEC_COLS-1
+bs_spec:
+    .for (var r=0; r<8; r++) {
+        lda #specColors.get(r)
+        sta COLOR_RAM + (SPEC_BOTTOM-r)*40 + SPEC_X,x
+    }
+    lda #$06
+    sta COLOR_RAM + (SPEC_BOTTOM+1)*40 + SPEC_X,x
+    lda #$0b
+    sta COLOR_RAM + (SPEC_BOTTOM+2)*40 + SPEC_X,x
+    dex
+    bpl bs_spec
 
-v2_active_chord:    .byte $00
-v2_arp_phase:       .byte $00
-pwm_lfo_idx:        .byte $00
+    ldx #39
+bs_scroll:
+    lda scroll_fade,x
+    sta COLOR_RAM + SCROLL_ROW*40,x
+    dex
+    bpl bs_scroll
 
-v3_active_bass:     .byte $00
-v3_drum_timer:      .byte $00
-v3_drum_type:       .byte $00
+    lda #$03
+    PaintStrip(11)
 
-border_flash:       .byte $00
-filter_lfo:         .byte $00
-filter_cutoff:      .byte $50
+    jmp draw_static_text
 
-v1_vu_val:          .byte $00
-v2_vu_val:          .byte $00
-v3_vu_val:          .byte $00
+// List format: row, column, colour, text..., 0   |   $ff ends the list
+draw_static_text:
+    lda #<static_text
+    sta ZP_SRC
+    lda #>static_text
+    sta ZP_SRC+1
+dst_entry:
+    ldy #0
+    lda (ZP_SRC),y
+    cmp #$ff
+    beq dst_done
+    tax
+    iny
+    lda (ZP_SRC),y
+    clc
+    adc row_lo,x
+    sta ZP_PTR
+    sta ZP_COL
+    lda row_hi,x
+    adc #0
+    sta ZP_PTR+1
+    clc
+    adc #>(COLOR_RAM - SCREEN_RAM)
+    sta ZP_COL+1
+    iny
+    lda (ZP_SRC),y
+    sta dst_color
+    clc
+    lda ZP_SRC
+    adc #3
+    sta ZP_SRC
+    bcc dst_text
+    inc ZP_SRC+1
+dst_text:
+    ldy #0
+dst_char:
+    lda (ZP_SRC),y
+    beq dst_end
+    sta (ZP_PTR),y
+    lda dst_color
+    sta (ZP_COL),y
+    iny
+    bne dst_char
+dst_end:
+    iny
+    tya
+    clc
+    adc ZP_SRC
+    sta ZP_SRC
+    bcc dst_entry
+    inc ZP_SRC+1
+    jmp dst_entry
+dst_done:
+    rts
 
-anim_frame:         .byte $00
-current_section_id: .byte $ff
+static_text:
+    .byte 1, 6, $0e
+    .text "VIDEO KILLED THE RADIO STAR"
+    .byte 0
+    .byte 2, 1, $0f
+    .text "THE BUGGLES (1979)  *  SID BY ASTENG88"
+    .byte 0
+    .byte 5, 1, $07
+    .text "          "
+    .byte 0
+    .byte 5, 13, $0c
+    .text "BAR"
+    .byte 0
+    .byte 5, 17, $01
+    .text "  "
+    .byte 0
+    .byte 5, 21, $0c
+    .text "131 BPM"
+    .byte 0
+    .byte 8, 1, $0b
+    .text "LEAD"
+    .byte 0
+    .byte 8, 29, $0b
+    .text "SAW>PULSE"
+    .byte 0
+    .byte 9, 1, $0b
+    .text "CHRD"
+    .byte 0
+    .byte 9, 29, $0b
+    .text "ARP + PWM"
+    .byte 0
+    .byte 10, 1, $0b
+    .text "BASS"
+    .byte 0
+    .byte 10, 29, $0b
+    .text "BASS+DRUMS"
+    .byte 0
+    .byte 11, 1, $03
+    .text "FILT"
+    .byte 0
+    .byte 11, 29, $03
+    .text "LOWPASS V2"
+    .byte 0
+    .byte 20, 1, $0b
+    .text "LO"
+    .byte 0
+    .byte 20, 37, $0b
+    .text "HI"
+    .byte 0
+    .byte $ff
 
-// Screen row address lookup tables
-row_screen_lo:
-    // row_screen_lo:
-    .byte $00, $28, $50, $78, $a0, $c8, $f0, $18, $40, $68, $90, $b8, $e0, $08, $30, $58
-    .byte $80, $a8, $d0, $f8, $20, $48, $70, $98, $c0
-row_screen_hi:
-    // row_screen_hi:
-    .byte $04, $04, $04, $04, $04, $04, $04, $05, $05, $05, $05, $05, $05, $06, $06, $06
-    .byte $06, $06, $06, $06, $07, $07, $07, $07, $07
+scroll_text:
+    .text "     VIDEO KILLED THE RADIO STAR  -  A THREE-VOICE SID COVER FOR THE COMMODORE 64 ULTIMATE     "
+    .text "VOICE 1: SAWTOOTH ATTACK MORPHING INTO A SWEEPING PULSE LEAD WITH DELAYED, PITCH-SCALED VIBRATO     "
+    .text "VOICE 2: 50HZ TRIAD ARPEGGIOS THROUGH THE RESONANT LOW-PASS FILTER, RE-STRUCK ON EVERY CHORD     "
+    .text "VOICE 3: PULSE BASS SHARING ITS CHANNEL WITH WAVETABLE KICK, SNARE AND HI-HAT     "
+    .text "HARD-RESTART ENVELOPES KEEP EVERY NOTE CRISP     DEMO BY ASTENG88          "
+    .byte 0
 
 // ==============================================================================
-// Tables: Frequencies, PWM LFO, Filter LFO
+// DISPLAY TABLES
 // ==============================================================================
-// Index 0=C0, 57=A4=440 Hz. Generate BOTH bytes from the same word.
-// Upper unused octaves saturate at the 16-bit oscillator limit.
-.function sidPitch(n) {
-    .return min(65535, round(440 * pow(2, (n-57)/12.0) * 16777216 / SID_CLOCK))
+section_names:
+    .text "VERSE     "
+    .text "RESPONSE  "
+    .text "BUILD-UP  "
+    .text "CHORUS    "
+    .text "TURNAROUND"
+section_name_off:
+    .byte 0, 10, 20, 30, 40
+// Arrangement bars 0..19 = score bars 10-17, 24-35
+bar_section:
+    .byte 0,0,0,0,0,0,1,1,2,2,2,2,3,3,3,3,3,3,4,4
+score_bar_tens:
+    .byte $31,$31,$31,$31,$31,$31,$31,$31,$32,$32,$32,$32,$32,$32,$33,$33,$33,$33,$33,$33
+score_bar_ones:
+    .byte $30,$31,$32,$33,$34,$35,$36,$37,$34,$35,$36,$37,$38,$39,$30,$31,$32,$33,$34,$35
+
+beat_col:
+    .byte 31, 33, 35, 37
+beat_lit:
+    .byte $07, $01, $01, $01
+
+chord_names:
+    .text "----"
+    .text "DB  "
+    .text "EBM "
+    .text "ABS4"
+    .text "AB  "
+    .text "GB  "
+    .text "FM  "
+    .text "BBM "
+drum_names:
+    .text "KICK"
+    .text "SNRE"
+    .text "HAT "
+hex_digits:
+    .text "0123456789ABCDEF"
+
+hbar_chars:
+    .byte $20, $65, $74, $75, $61, $f6, $ea, $e7
+
+vu_gradient:
+    .byte $05,$05,$05,$05,$05,$0d,$0d,$0d,$0d,$07,$07,$07,$08,$08,$02,$02
+filter_gradient:
+    .byte $06,$06,$06,$04,$04,$0e,$0e,$0e,$03,$03,$03,$0d,$0d,$01,$01,$01
+
+ramp_lead:
+    .byte $0b,$0b,$0c,$08,$08,$07,$07,$01
+ramp_chord:
+    .byte $0b,$0b,$0c,$06,$0e,$0e,$03,$01
+ramp_bass:
+    .byte $0b,$0b,$0c,$09,$02,$0a,$0a,$01
+
+flash_colors:
+    .byte $00, $0b, $06, $0e
+
+band_colors:
+.for (var i=0; i<64; i++) {
+    .byte bandList.get(i & 15)
 }
+
+shine_strip:
+.for (var i=0; i<104; i++) {
+    .if (i >= 50 && i < 55) {
+        .byte shineCols.get(i-50)
+    } else {
+        .byte $0e
+    }
+}
+
+scroll_fade:
+.for (var i=0; i<40; i++) {
+    .var d = min(i, 39-i)
+    .byte d < 6 ? fadeCols.get(d) : $01
+}
+
+row_lo:
+.for (var r=0; r<25; r++) {
+    .byte <(SCREEN_RAM + r*40)
+}
+row_hi:
+.for (var r=0; r<25; r++) {
+    .byte >(SCREEN_RAM + r*40)
+}
+
+// Spectrum bar characters: [row][height 0..64]
+spec_lut:
+.for (var r=0; r<8; r++) {
+    .for (var h=0; h<65; h++) {
+        .byte upChars.get(max(0, min(8, h - r*8)))
+    }
+}
+refl_lut:
+.for (var r=0; r<2; r++) {
+    .for (var h=0; h<65; h++) {
+        .byte dnChars.get(max(0, min(8, h - r*8)))
+    }
+}
+
+// Note index -> spectrum column (notes 22..64 span the 32 bands)
+note_col:
+.for (var i=0; i<96; i++) {
+    .byte max(0, min(SPEC_COLS-1, floor((i-22)*SPEC_COLS/42)))
+}
+
+note_c1:
+.for (var i=0; i<96; i++) {
+    .byte nnA.get(i - 12*floor(i/12))
+}
+note_c2:
+.for (var i=0; i<96; i++) {
+    .byte nnB.get(i - 12*floor(i/12))
+}
+note_oct:
+.for (var i=0; i<96; i++) {
+    .byte $30 + floor(i/12)
+}
+
+// ==============================================================================
+// SOUND TABLES
+// ==============================================================================
 sid_freq_lo:
     .fill 96, <sidPitch(i)
 sid_freq_hi:
     .fill 96, >sidPitch(i)
 
-// 64-step PWM Modulation Sine Table ($0300 to $0D00)
+// Vibrato step = 1/8 semitone at each pitch (peak swing = 1/4 semitone)
+vib_depth:
+.for (var i=0; i<96; i++) {
+    .byte min(255, floor((sidPitch(i+1) - sidPitch(i)) / 8))
+}
+
+// Drums: per-frame waveform + frequency-high, 0 = end -> bass returns
+drum_start:
+    .byte 0, 7, 14
+drum_ad:
+    .byte $08, $09, $02
+drum_spec_col:
+    .byte 1, 16, 29
+drum_spec_lvl:
+    .byte 64, 52, 40
+drum_wave:
+    .byte $81,$41,$41,$41,$41,$40,$00       // kick: noise click, falling pulse
+    .byte $81,$41,$81,$81,$81,$80,$00       // snare: crack, body, noise tail
+    .byte $81,$81,$80,$00                   // closed hat
+drum_freq:
+    .byte $1c,$0b,$08,$06,$04,$03,$00
+    .byte $24,$0e,$1c,$18,$14,$12,$00
+    .byte $68,$60,$58,$00
+
+// 64-step PWM sine ($0308 to $0DF8)
 pwm_table_lo:
-    // pwm_table_lo:
     .byte $80, $8c, $97, $a3, $ae, $b9, $c3, $cc, $d5, $dd, $e4, $ea, $ef, $f3, $f6, $f7
     .byte $f8, $f7, $f6, $f3, $ef, $ea, $e4, $dd, $d5, $cc, $c3, $b9, $ae, $a3, $97, $8c
     .byte $80, $74, $69, $5d, $52, $47, $3d, $34, $2b, $23, $1c, $16, $11, $0d, $0a, $09
     .byte $08, $09, $0a, $0d, $11, $16, $1c, $23, $2b, $34, $3d, $47, $52, $5d, $69, $74
 pwm_table_hi:
-    // pwm_table_hi:
     .byte $08, $08, $09, $09, $0a, $0a, $0b, $0b, $0c, $0c, $0c, $0c, $0d, $0d, $0d, $0d
     .byte $0d, $0d, $0d, $0d, $0d, $0c, $0c, $0c, $0c, $0b, $0b, $0a, $0a, $09, $09, $08
     .byte $08, $08, $07, $07, $06, $06, $05, $05, $04, $04, $04, $04, $03, $03, $03, $03
     .byte $03, $03, $03, $03, $03, $04, $04, $04, $04, $05, $05, $06, $06, $07, $07, $08
 
-// 128-step Resonant Filter Sweep Table ($30 to $90)
+// 128-step filter sweep ($28 to $78)
 filter_table:
-    // filter_table:
     .byte $50, $52, $54, $56, $58, $5a, $5c, $5d, $5f, $61, $63, $65, $66, $68, $69, $6b
     .byte $6c, $6e, $6f, $70, $71, $72, $73, $74, $75, $76, $76, $77, $77, $78, $78, $78
     .byte $78, $78, $78, $78, $77, $77, $76, $76, $75, $74, $73, $72, $71, $70, $6f, $6e
@@ -1162,6 +1562,72 @@ filter_table:
     .byte $34, $35, $37, $38, $3a, $3b, $3d, $3f, $41, $43, $44, $46, $48, $4a, $4c, $4e
 
 // ==============================================================================
+// VARIABLES
+// ==============================================================================
+tempo_lo:           .byte 0
+tempo_hi:           .byte 0
+step_lo:            .byte 0
+step_hi:            .byte 0
+rd_lo:              .byte 0
+rd_hi:              .byte 0
+rd_v1:              .byte 0
+rd_v2:              .byte 0
+rd_v3:              .byte 0
+rd_bass:            .byte 0
+
+v1_note:            .byte 0
+v1_base_lo:         .byte 0
+v1_base_hi:         .byte 0
+v1_vib_lo:          .byte 0
+v1_vib_hi:          .byte 0
+v1_vib_depth:       .byte 0
+v1_vib_phase:       .byte 0
+v1_frames:          .byte 0
+v1_wave:            .byte $20
+v1_gate:            .byte 0
+v1_energy:          .byte 0
+v1_pw_lo:           .byte $00
+v1_pw_hi:           .byte $08
+v1_pw_dir:          .byte 0
+
+v2_chord:           .byte 0
+v2_arp_phase:       .byte 0
+v2_cur_note:        .byte 0
+v2_gate:            .byte 0
+v2_energy:          .byte 0
+v2_pwm_idx:         .byte 0
+
+v3_bass_note:       .byte 0
+v3_drum_active:     .byte 0
+v3_drum_type:       .byte 0
+v3_drum_pos:        .byte 0
+v3_energy:          .byte 0
+
+filter_lfo:         .byte 0
+filter_env:         .byte 0
+filter_cutoff:      .byte $50
+
+border_flash:       .byte 0
+anim_frame:         .byte 0
+band_phase:         .byte 0
+scroll_x:           .byte 7
+
+cur_bar:            .byte 0
+cur_beat:           .byte 0
+shown_section:      .byte $ff
+shown_progress:     .byte $ff
+prog_tmp:           .byte 0
+
+hb_level:           .byte 0
+hb_full:            .byte 0
+inj_level:          .byte 0
+inj_col:            .byte 0
+inj_arg:            .byte 0
+dst_color:          .byte 0
+
+spec_h:             .fill SPEC_COLS, 0
+
+// ==============================================================================
 // Score-derived compact arrangement: measures 10-17 and 24-35.
 // Lead follows the piano melody, one octave lower; bar 17 is a lead rest.
 // Bars 28-31 follow the descending line within the piano chord voicings.
@@ -1169,6 +1635,7 @@ filter_table:
 // Harmony is reduced to SID triads. Bass follows the piano reduction.
 // Percussion is a new arrangement, not transcribed from the piano score.
 // See radio-star-score-notes.csv for the source measure of every lead event.
+// The four tables MUST stay contiguous (read_step_row relies on it).
 // ==============================================================================
 v1_seq:
     .byte $ff, $00, $31, $00, $31, $00, $33, $00, $33, $00, $31, $00, $31, $00, $33, $00 // Score 10
@@ -1259,7 +1726,8 @@ bass_seq:
     .byte $22, $00, $22, $00, $2e, $00, $22, $00, $22, $00, $22, $00, $2e, $00, $22, $00 // Score 35
 
 seq_end:
-.assert "lead steps", v2_seq-v1_seq, TOTAL_STEPS
-.assert "chord steps", v3_seq-v2_seq, TOTAL_STEPS
-.assert "drum steps", bass_seq-v3_seq, TOTAL_STEPS
-.assert "bass steps", seq_end-bass_seq, TOTAL_STEPS
+.assert "row reader assumes 320 steps", TOTAL_STEPS, 320
+.assert "chord steps follow lead steps", v2_seq, v1_seq + TOTAL_STEPS
+.assert "drum steps follow chord steps", v3_seq, v2_seq + TOTAL_STEPS
+.assert "bass steps follow drum steps", bass_seq, v3_seq + TOTAL_STEPS
+.assert "bass steps", seq_end - bass_seq, TOTAL_STEPS

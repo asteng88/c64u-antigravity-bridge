@@ -4,11 +4,14 @@ The Python dialect cannot express arbitrary 6510 instructions directly, so
 the recovered routines are retained in asm(...). Static data is byte-exact.
 """
 
+# C64U_SID_METADATA: {"magic":"PSID","version":2,"data_offset":124,"load_address":19632,"init_address":19632,"play_address":19635,"songs":1,"start_song":1,"speed":0,"name":"Commodore","author":"Kjell Nordb\u00f8","released":"1994 SHAPE/Blues Muz'","flags":36,"start_page":0,"page_length":0,"second_sid":0,"third_sid":0,"embedded_load_address":true,"container_header":"505349440002007c00004cb04cb30001000100000000436f6d6d6f646f726500000000000000000000000000000000000000000000004b6a656c6c204e6f726462f80000000000000000000000000000000000000000313939342053484150452f426c756573204d757a270000000000000000000000002400000000"}
 SID_LOAD = 0x4CB0
 SID_INIT = 0x4CB0
 SID_PLAY = 0x4CB3
 SID_SONGS = 1
 SID_DEFAULT_SONG = 1
+SID_SPEED = 0x00000000
+SID_FLAGS = 0x0024
 
 # Source tune: "Commodore" by Kjell Nordbø
 asm("""
@@ -150,11 +153,11 @@ loc_4d8d:
     sta  $037d,x
     tay
     lda  $5235,y
-    lsr  a
-    lsr  a
-    lsr  a
-    lsr  a
-    lsr  a
+    lsr
+    lsr
+    lsr
+    lsr
+    lsr
     sta  $0383,x
     lda  $5235,y
     and  #$1f
@@ -184,16 +187,16 @@ loc_4dc0:
 loc_4dcd:
     and  #$1f
     pha
-    asl  a
-    asl  a
-    asl  a
-    asl  a
-    asl  a
+    asl
+    asl
+    asl
+    asl
+    asl
     sta  $0368,x
     pla
-    lsr  a
-    lsr  a
-    lsr  a
+    lsr
+    lsr
+    lsr
     sta  $036b,x
     iny
     inc  $0350,x
@@ -311,16 +314,16 @@ loc_4eb9:
     ldx  $fc
     ldy  $fd
     lda  $0386,x
-    asl  a
-    asl  a
-    asl  a
-    asl  a
+    asl
+    asl
+    asl
+    asl
     sta  $d402,y  // SID V1_PW_LO
     lda  $0386,x
-    lsr  a
-    lsr  a
-    lsr  a
-    lsr  a
+    lsr
+    lsr
+    lsr
+    lsr
     sta  $d403,y  // SID V1_PW_HI
     ldy  $0356,x
     sec
@@ -374,7 +377,7 @@ loc_4f40:
 
 loc_4f46:
     sta  $0371,x
-    asl  a
+    asl
     bcc  loc_4f54
     lda  $52a9,y
     jsr  loc_50a6
@@ -438,11 +441,11 @@ loc_4fb1:
     bpl  loc_4fca
     ldy  $037d,x
     lda  $5235,y
-    lsr  a
-    lsr  a
-    lsr  a
-    lsr  a
-    lsr  a
+    lsr
+    lsr
+    lsr
+    lsr
+    lsr
     sta  $0383,x
     inc  $0380,x
 
@@ -504,15 +507,15 @@ loc_502f:
     sta  $039b,x
     lda  $5285,y
     and  #$0f
-    asl  a
+    asl
     sta  $0398,x
     lda  $5280,y
     bmi  loc_505f
     lda  $5285,y
-    lsr  a
-    lsr  a
-    lsr  a
-    lsr  a
+    lsr
+    lsr
+    lsr
+    lsr
     adc  $039e,x
     cmp  $5280,y
     bcc  loc_505c
@@ -530,7 +533,7 @@ loc_505f:
 
 loc_506c:
     lda  $0359,x
-    lsr  a
+    lsr
     clc
     adc  $039e,x
     tay
@@ -577,10 +580,10 @@ loc_50b4:
     ora  #$00
     sta  $d417  // SID FILTER_RESONANCE_ROUTING
     lda  $5299,y
-    asl  a
-    asl  a
-    asl  a
-    asl  a
+    asl
+    asl
+    asl
+    asl
     ora  #$0f
     sta  $d418  // SID FILTER_MODE_VOLUME
     lda  #$00

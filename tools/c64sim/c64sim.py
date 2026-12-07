@@ -10,7 +10,7 @@ games without an emulator or the real hardware:
     border, fine scroll, VIC banks via $DD00), so raster splits and sprite
     multiplexers show up as they would on screen.
   * Raster interrupts ($D012/$D019/$D01A), CPU stalls for bad lines and sprite data.
-  * CIA 1 keyboard matrix and joystick port 2, driven by an input script.
+  * CIA 1 keyboard matrix and joystick port 2, driven by an input script; timer B free-running.
   * Memory banking through $01. ROMs are not emulated: programs that bank the
     KERNAL out (and use $FFFE) run as-is; programs that stay on the KERNAL get
     its IRQ entry ($0314), exit ($EA31/$EA81) and GETIN ($FFE4) as traps.
@@ -89,6 +89,7 @@ class C64(CPU):
         self.tape_edge = None        # absolute cycle of the next edge while the motor runs
         self.timer_a_end = None      # absolute cycle timer A runs out
         self.cia1_flags = 0
+        self.timer_b_start = None  # cycle at which CIA1 timer B was started in continuous mode
         self.vic[0x11] = self.beam_vic[0x11] = 0x1B
         self.vic[0x16] = self.beam_vic[0x16] = 0xC8
 
@@ -99,10 +100,15 @@ class C64(CPU):
     def kernal_visible(self):
         return (self.port & 2) != 0
 
+    chargen = None  # 4K character ROM image (optional): seen at $D000-$DFFF when the CPU port banks it in
+
     def rd(self, a):
         a &= 0xFFFF
-        if 0xD000 <= a <= 0xDFFF and self.io_visible():
-            return self.io_read(a)
+        if 0xD000 <= a <= 0xDFFF:
+            if self.io_visible():
+                return self.io_read(a)
+            if self.chargen is not None and (self.port & 4) == 0 and (self.port & 3) != 0:
+                return self.chargen[a - 0xD000]
         if a == 1:
             return self.port
         return self.mem[a]
@@ -117,6 +123,9 @@ class C64(CPU):
             self.port = v
             return
         self.mem[a] = v
+        if a == 0xFF00 and self.reu_pending:
+            self.reu_pending = False
+            self.reu_dma()
 
     # ---- I/O
     def io_read(self, a):
@@ -148,6 +157,11 @@ class C64(CPU):
                     if cols >> col & 1:
                         rows &= ~(1 << row)
                 return rows & 0xFF
+            if r in (0x06, 0x07) and self.timer_b_start is not None:
+                # free-running timer B (continuous mode): counts down once per cycle from the latch
+                latch = self.timer_b_latch
+                value = latch - ((self.cycles - 1 - self.timer_b_start) % (latch + 1))
+                return value & 0xFF if r == 0x06 else value >> 8
             if r == 0x0D:
                 if self.tape is None:
                     return 0
@@ -157,9 +171,70 @@ class C64(CPU):
             return self.cia1[r]
         if a < 0xDE00:
             return self.cia2[a & 0x0F]
+        if 0xDF00 <= a <= 0xDF0A and self.reu is not None:
+            r = a - 0xDF00
+            if r == 0:
+                status, self.reu_regs[0] = self.reu_regs[0] | 0x10, self.reu_regs[0] & ~0x60
+                return status
+            return self.reu_regs[r]
         return 0
 
+    # ---- REU (1750-style RAM expansion: the C64 Ultimate has one); only when reu is set (a bytearray)
+    reu = None
+    reu_regs = None
+    reu_pending = False
+
+    def enable_reu(self, size=16 << 20):
+        self.reu = bytearray(size)
+        self.reu_regs = bytearray(16)
+        self.reu_regs[7] = self.reu_regs[8] = 0xFF
+
+    def reu_dma(self):
+        """Run the transfer the command register describes (the CPU is halted one cycle per byte)."""
+        g = self.reu_regs
+        cmd = g[1]
+        kind = cmd & 3
+        c64 = g[2] | g[3] << 8
+        reu = g[4] | g[5] << 8 | g[6] << 16
+        n = g[7] | g[8] << 8 or 0x10000
+        fix_c64, fix_reu = g[10] & 0x80, g[10] & 0x40
+        size = len(self.reu)
+        ca, ra = c64, reu
+        ok = True
+        for _ in range(n):
+            if kind == 0:
+                self.reu[ra % size] = self.mem[ca]
+            elif kind == 1:
+                self.mem[ca] = self.reu[ra % size]
+            elif kind == 2:
+                self.mem[ca], self.reu[ra % size] = self.reu[ra % size], self.mem[ca]
+            elif self.mem[ca] != self.reu[ra % size]:
+                ok = False
+                break
+            if not fix_c64:
+                ca = (ca + 1) & 0xFFFF
+            if not fix_reu:
+                ra = (ra + 1) & 0xFFFFFF
+        self.cycles += n
+        g[0] |= 0x40 | (0 if ok else 0x20)  # end of block (verify error)
+        g[1] = (cmd & ~0x80) | 0x10
+        if not cmd & 0x20:  # without autoload the registers are left where the transfer ended
+            g[2], g[3] = ca & 0xFF, ca >> 8
+            g[4], g[5], g[6] = ra & 0xFF, ra >> 8 & 0xFF, ra >> 16 & 0xFF
+            g[7], g[8] = 1, 0
+
     def io_write(self, a, v):
+        if 0xDF00 <= a <= 0xDF0A and self.reu is not None:
+            r = a - 0xDF00
+            if r == 0:
+                return
+            self.reu_regs[r] = v
+            if r == 1 and v & 0x80:
+                if v & 0x10:
+                    self.reu_dma()
+                else:
+                    self.reu_pending = True  # starts on the next write to $FF00
+            return
         if a < 0xD400:
             r = a & 0x3F
             if r == 0x19:
@@ -176,6 +251,11 @@ class C64(CPU):
         elif a < 0xDD00:
             r = a & 0x0F
             self.cia1[r] = v
+            if r == 0x0F:
+                # timer B: only the continuous, φ2-counting start (bit 0 set, one-shot bit 3 clear)
+                running = v & 1 and not v & 0x08 and not v & 0x60
+                self.timer_b_latch = self.cia1[6] | self.cia1[7] << 8
+                self.timer_b_start = self.cycles - 1 if running else None
             if r == 0x0E and self.tape is not None:
                 self.run_tape()
                 # only the one-shot, force-load start that a tape loader uses

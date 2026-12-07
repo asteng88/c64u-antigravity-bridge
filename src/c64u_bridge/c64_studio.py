@@ -66,8 +66,18 @@ def _tui_attr(name: str, default):
         return getattr(tui_mod, name)
     return default
 from .compiler import CrossCompiler, KickAssVersionStatus
+from .crt import save_prg_to_crt
 from .d64 import D64Disk, D64Entry, save_prg_to_d64
+from .ftp_server import C64StudioFTPServer, DEFAULT_FTP_PORT
 from .gamedev import GAME_TOOLS, default_target_dir, run_tool
+from .release_packager import package_release
+from .symbols import (
+    DebugSymbol,
+    export_vice_symbols,
+    filter_symbols,
+    load_symbols_for_project,
+)
+from .title_config import write_title_config
 from .project import (
     DEFINITION_KINDS,
     KIND_FILES,
@@ -2265,13 +2275,19 @@ BUILD_OUTPUT_OPTIONS: tuple[tuple[str, str, str, str], ...] = (
         "d64",
         ".D64",
         "1541 FLOPPY DISK (.d64)",
-        "Builds .prg + formatted 35-track Commodore 1541 disk image (<stem>.d64).",
+        "Builds .prg + formatted 35-track Commodore 1541 disk image (<stem>.d64) + .cfg.",
+    ),
+    (
+        "crt",
+        ".CRT",
+        "CARTRIDGE IMAGE (.crt)",
+        "Wraps .prg as a bootable EasyFlash cartridge (<stem>.crt, 4MB support on C64U 1.2.1) + .cfg.",
     ),
     (
         "all",
         "ALL",
-        "ALL MEDIA (.tap + Hyper.tap + .d64)",
-        "Builds .prg plus .tap, .hyper.tap, and .d64 images in one pass.",
+        "ALL MEDIA (.tap + Hyper.tap + .d64 + .crt)",
+        "Builds .prg plus .tap, .hyper.tap, .d64, .crt, and per-title .cfg in one pass.",
     ),
 )
 
@@ -2279,7 +2295,7 @@ BUILD_OUTPUT_OPTIONS: tuple[tuple[str, str, str, str], ...] = (
 class BuildOutputModal:
     """
     Build Output Packaging Modal allowing 1-click selection of `.prg`, `.tap`,
-    `Hyper.tap` (`.hyper.tap`), `.d64`, or `ALL` media outputs when compiling.
+    `Hyper.tap` (`.hyper.tap`), `.d64`, `.crt`, or `ALL` media outputs when compiling.
     """
 
     def __init__(self, initial_format: str = "prg"):
@@ -2294,14 +2310,14 @@ class BuildOutputModal:
         dlg = tk.Toplevel(parent.root)
         self.dlg = dlg
         parent._apply_application_icon(dlg)
-        dlg.title("C64 BUILD OUTPUT OPTIONS // .PRG, .TAP, HYPER.TAP & .D64")
-        dlg.geometry("860x500")
+        dlg.title("C64 BUILD OUTPUT OPTIONS // .PRG, .TAP, HYPER.TAP, .D64 & .CRT")
+        dlg.geometry("860x550")
         dlg.configure(bg=str(t["paper"]), highlightthickness=6, highlightbackground=str(t["border_idle"]))
         dlg.transient(parent.root)
 
         tk.Label(
             dlg,
-            text="[ BUILD OUTPUT TARGET — CHOOSE .PRG, .TAP, HYPER.TAP OR .D64 ]",
+            text="[ BUILD OUTPUT TARGET — CHOOSE .PRG, .TAP, HYPER.TAP, .D64 OR .CRT ]",
             font=(font_fam, 10, "bold"),
             bg=str(t["panel_bg"]),
             fg=str(t["accent"]),
@@ -2797,7 +2813,13 @@ class C64StudioApp:
         self.last_tap_path: Optional[Path] = None
         self.last_hyper_tap_path: Optional[Path] = None
         self.last_d64_path: Optional[Path] = None
+        self.last_crt_path: Optional[Path] = None
+        self.last_cfg_path: Optional[Path] = None
+        self.last_release_zip_path: Optional[Path] = None
         self.last_sid_path: Optional[Path] = None
+        self._ftp_server: Optional[C64StudioFTPServer] = None
+        self._loaded_symbols: list[DebugSymbol] = []
+        self._filtered_symbols: list[DebugSymbol] = []
         self.loaded_file: Optional[Path] = None
         self.file_mode: str = "py"  # "py", "c", "asm", or "def" for a build.py or game definition
         self.file_kind: str = ""    # see project.classify_file; "" until something is loaded
@@ -3051,7 +3073,9 @@ class C64StudioApp:
                     ("btn-build-tap", "BUILD .TAP    [⇧F2]", lambda: self.action_build_with_format("tap")),
                     ("btn-build-hypertap", "BUILD HYPER.TAP[F12]", lambda: self.action_build_with_format("hypertap")),
                     ("btn-build-d64", "BUILD .D64    [⇧F9]", lambda: self.action_build_with_format("d64")),
+                    ("btn-build-crt", "BUILD .CRT    [EF ]", lambda: self.action_build_with_format("crt")),
                     ("btn-build-all", "BUILD ALL MEDIA    ", lambda: self.action_build_with_format("all")),
+                    ("btn-package-release", "PACKAGE ZIP   [REL]", self.action_package_release),
                     ("btn-compile-sid", "COMPILE .SID   [F7]", self.action_compile_sid),
                     ("btn-py-to-asm-menu", "TRANSPILE → ASM[F6]", self.action_transpile_code),
                     ("btn-load-prg", "DMA LOAD RAM  [⇧F3]", self.action_load_prg_only),
@@ -3067,6 +3091,7 @@ class C64StudioApp:
                 [
                     ("btn-refresh", "PING C64U     [F4]", self.action_refresh_connection),
                     ("btn-send-c64u", "▶ SEND TO C64U [F5]", self.action_send_to_c64u),
+                    ("btn-ftp-server", "FTP SERVER   [LAN]", self.action_toggle_ftp_server),
                     ("btn-play-sid", "SEND/PLAY SID [^P]", self.action_play_sid),
                     ("quick-btn-reset", "SOFT RESET    [F8]", self.action_reset_c64u),
                     ("btn-pause-cpu", "PAUSE 6510   [⇧F4]", self.action_pause_cpu),
@@ -3224,6 +3249,7 @@ class C64StudioApp:
             ("tab-ast", "3:AST"),
             ("tab-hw", "4:C64U"),
             ("tab-agy", "5:AGY AI"),
+            ("tab-symbols", "6:SYMBOLS"),
         ):
             tb = tk.Button(
                 self.tab_bar,
@@ -4008,6 +4034,83 @@ class C64StudioApp:
         self.agy_chat_text.config(yscrollcommand=self.agy_chat_scroll.set)
         self.agy_chat_scroll.config(command=self.agy_chat_text.yview)
 
+        # --- TAB 6: DEBUG SYMBOLS (FOR C64 ULTIMATE 1.2.1 MACHINE CODE MONITOR) ---
+        self.pane_symbols = tk.Frame(self.tab_stack)
+        self.sym_bar = tk.Frame(self.pane_symbols, padx=8, pady=5, highlightthickness=1)
+        self.sym_bar.pack(fill=tk.X, pady=(0, 4))
+
+        self.sym_title_lbl = tk.Label(
+            self.sym_bar,
+            text="MONITOR DEBUG SYMBOLS (.SYM / .VS / .LBL)",
+            anchor="w",
+        )
+        self.sym_title_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        self.sym_filter_lbl = tk.Label(self.sym_bar, text="FILTER:")
+        self.sym_filter_lbl.pack(side=tk.LEFT, padx=(6, 4))
+
+        self.sym_filter_var = tk.StringVar(master=self.root, value="")
+        self.sym_filter_entry = tk.Entry(
+            self.sym_bar,
+            textvariable=self.sym_filter_var,
+            width=16,
+            relief=tk.FLAT,
+            highlightthickness=1,
+        )
+        self.sym_filter_entry.pack(side=tk.LEFT, padx=(0, 6), ipady=2)
+        self.sym_filter_entry.bind("<KeyRelease>", lambda _e: self._render_symbols_list())
+
+        self.btn_sym_refresh = tk.Button(
+            self.sym_bar,
+            text="REFRESH",
+            command=self.refresh_symbols_panel,
+            relief=tk.FLAT,
+            padx=8,
+            pady=2,
+            cursor="hand2",
+        )
+        self.btn_sym_refresh.pack(side=tk.LEFT, padx=(0, 4))
+
+        self.btn_sym_copy = tk.Button(
+            self.sym_bar,
+            text="COPY $ADDR",
+            command=self.action_copy_selected_symbol,
+            relief=tk.FLAT,
+            padx=8,
+            pady=2,
+            cursor="hand2",
+        )
+        self.btn_sym_copy.pack(side=tk.LEFT, padx=(0, 4))
+
+        self.btn_sym_export = tk.Button(
+            self.sym_bar,
+            text="EXPORT .VS",
+            command=self.action_export_symbols_vs,
+            relief=tk.FLAT,
+            padx=8,
+            pady=2,
+            cursor="hand2",
+        )
+        self.btn_sym_export.pack(side=tk.LEFT)
+
+        sym_wrap = tk.Frame(self.pane_symbols, highlightthickness=1)
+        sym_wrap.pack(fill=tk.BOTH, expand=True)
+        self.sym_wrap = sym_wrap
+
+        self.sym_scroll = tk.Scrollbar(sym_wrap)
+        self.sym_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+
+        self.symbols_listbox = tk.Listbox(
+            sym_wrap,
+            bd=0,
+            highlightthickness=0,
+            activestyle="none",
+        )
+        self.symbols_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.symbols_listbox.config(yscrollcommand=self.sym_scroll.set)
+        self.sym_scroll.config(command=self.symbols_listbox.yview)
+        self.symbols_listbox.bind("<Double-Button-1>", lambda _e: self.action_copy_selected_symbol())
+
         # 5. Always-Accessible Antigravity CLI Prompt Bar (across bottom of C64 Studio)
         self.agy_quick_bar = tk.Frame(self.studio_frame, padx=10, pady=5, highlightthickness=1)
         self.agy_quick_bar.pack(fill=tk.X, padx=14, pady=(2, 2))
@@ -4709,6 +4812,29 @@ class C64StudioApp:
             highlightbackground=str(t["accent"]),
         )
 
+        # Style Symbols Tab
+        self.pane_symbols.configure(bg=str(t["paper"]))
+        self.sym_bar.configure(bg=str(t["panel_bg"]), highlightbackground=str(t["accent"]))
+        self.sym_title_lbl.configure(font=f_hdr, bg=str(t["panel_bg"]), fg=str(t["accent"]))
+        self.sym_filter_lbl.configure(font=f_small, bg=str(t["panel_bg"]), fg=str(t["accent"]))
+        self.sym_filter_entry.configure(
+            font=f_code,
+            bg=str(t["input_bg"]),
+            fg=str(t["input_fg"]),
+            insertbackground=str(t["input_fg"]),
+            highlightbackground=str(t["accent"]),
+        )
+        for sbtn in (self.btn_sym_refresh, self.btn_sym_copy, self.btn_sym_export):
+            sbtn.configure(font=f_small, bg=str(t["button_bg"]), fg=str(t["button_fg"]))
+        self.sym_wrap.configure(bg=str(t["editor_bg"]), highlightbackground=str(t["accent"]))
+        self.symbols_listbox.configure(
+            font=f_code,
+            bg=str(t["editor_bg"]),
+            fg=str(t["ink"]),
+            selectbackground=str(t["button_bg"]),
+            selectforeground=str(t["button_fg"]),
+        )
+
         # Configure Syntax Highlighting Tags
         self._configure_syntax_tags()
         self._highlight_asm_editor()
@@ -4929,7 +5055,14 @@ class C64StudioApp:
         if tab_id == "tab-editor":
             tab_id = "tab-asm"
         self._active_tab = tab_id
-        for pane in (self.pane_asm, self.pane_log, self.pane_ast, self.pane_hw, self.pane_agy):
+        for pane in (
+            self.pane_asm,
+            self.pane_log,
+            self.pane_ast,
+            self.pane_hw,
+            self.pane_agy,
+            self.pane_symbols,
+        ):
             pane.pack_forget()
         if tab_id == "tab-asm":
             self._sync_editor_display()
@@ -4942,6 +5075,10 @@ class C64StudioApp:
             self.pane_hw.pack(fill=tk.BOTH, expand=True)
         elif tab_id == "tab-agy":
             self.pane_agy.pack(fill=tk.BOTH, expand=True)
+        elif tab_id == "tab-symbols":
+            if not self._loaded_symbols:
+                self.refresh_symbols_panel()
+            self.pane_symbols.pack(fill=tk.BOTH, expand=True)
         self._update_tab_button_styles()
 
     # -----------------------------------------------------------------------
@@ -6860,14 +6997,34 @@ class C64StudioApp:
         return ()
 
     def _package_built_prg(self, prg: Path, fmt: Optional[str] = None) -> list[Path]:
-        """Package a newly compiled `.prg` into `.tap`, `Hyper.tap` (`.hyper.tap`), and/or `.d64` if selected."""
+        """Package a newly compiled `.prg` into per-title `.cfg` plus `.tap`, `Hyper.tap`, `.d64`, and/or `.crt`."""
         if self._suppress_auto_package or not prg.is_file():
             return []
         mode = (fmt or self.build_format_var.get() or "prg").strip().lower()
+        created: list[Path] = []
+
+        # Always write a C64 Ultimate Firmware 1.2.1 per-title .cfg alongside every build
+        try:
+            manifest = self._project_manifest()
+            out_cfg = write_title_config(
+                prg,
+                source_path=self.loaded_file if (self.loaded_file and self.loaded_file.is_file()) else None,
+                manifest_path=manifest,
+            )
+            self.last_cfg_path = out_cfg
+            self._write_log(f"✓ Per-Title Config Generated: {out_cfg.name} ({out_cfg.stat().st_size} bytes)")
+        except Exception as exc:
+            self._write_log(f"Per-Title Config Warning: {exc}")
+
+        # Refresh Monitor Debug Symbols panel whenever a new binary finishes building
+        try:
+            self.refresh_symbols_panel(prg)
+        except Exception:
+            pass
+
         if mode == "prg":
             return []
 
-        created: list[Path] = []
         if mode in ("tap", "all"):
             self._pulse_raster_border("MASTERING .TAP CASSETTE IMAGE", 480)
             out_tap = prg.with_suffix(".tap")
@@ -6911,6 +7068,19 @@ class C64StudioApp:
             except Exception as exc:
                 self._write_log(f"D64 Packaging Error: {exc}")
                 self.notify(f"D64 EXPORT ERROR: {exc}", severity="error")
+
+        if mode in ("crt", "all"):
+            self._pulse_raster_border("WRAPPING EASYFLASH .CRT CARTRIDGE", 500)
+            out_crt = prg.with_suffix(".crt")
+            try:
+                save_prg_to_crt(prg, crt_path=out_crt, title=prg.stem.upper()[:32])
+                self.last_crt_path = out_crt
+                created.append(out_crt)
+                sz = out_crt.stat().st_size
+                self._write_log(f"✓ EasyFlash CRT Cartridge Generated: {out_crt} ({sz} bytes)")
+            except Exception as exc:
+                self._write_log(f"CRT Packaging Error: {exc}")
+                self.notify(f"CRT EXPORT ERROR: {exc}", severity="error")
 
         if created:
             names = ", ".join(p.name for p in created)
@@ -7957,6 +8127,174 @@ class C64StudioApp:
                 self.notify(f"D64 EXPORT ERROR: {exc}", severity="error")
 
         self._build_program(_export, package_extra=False)
+
+    def action_compile_crt(self) -> None:
+        """Build, then wrap into a bootable EasyFlash .crt cartridge image + per-title .cfg."""
+        def _export(prg: Path) -> None:
+            self._pulse_raster_border("WRAPPING EASYFLASH .CRT CARTRIDGE", 500)
+            out_crt = prg.with_suffix(".crt")
+            try:
+                save_prg_to_crt(prg, crt_path=out_crt, title=prg.stem.upper()[:32])
+                cfg = write_title_config(out_crt, source_path=self.loaded_file)
+                self.last_crt_path = out_crt
+                self.last_cfg_path = cfg
+                sz = out_crt.stat().st_size
+                self._write_log(f"✓ EasyFlash CRT Cartridge Generated: {out_crt} ({sz} bytes) + {cfg.name}")
+                self.notify(f"COMPILED {out_crt.name.upper()} ({sz} BYTES)")
+            except Exception as exc:
+                self._write_log(f"CRT Packaging Error: {exc}")
+                self.notify(f"CRT EXPORT ERROR: {exc}", severity="error")
+
+        self._build_program(_export, package_extra=False)
+
+    def action_toggle_ftp_server(
+        self,
+        *,
+        root_dir: Optional[Path] = None,
+        port: Optional[int] = None,
+    ) -> None:
+        """Start or stop the read-only LAN FTP server so C64 Ultimate 1.2.1 can pull builds."""
+        if self._ftp_server is not None and self._ftp_server.is_running:
+            self._ftp_server.stop()
+            self._ftp_server = None
+            btn = self.menu_buttons.get("btn-ftp-server")
+            if btn is not None and btn.winfo_exists():
+                btn.configure(text="FTP SERVER   [LAN]")
+            self._write_log("■ Read-only LAN FTP build server stopped.")
+            self.notify("FTP BUILD SERVER STOPPED")
+            return
+
+        serve_dir = root_dir
+        if serve_dir is None:
+            if self.last_prg_path and self.last_prg_path.parent.is_dir():
+                serve_dir = self.last_prg_path.parent
+            elif self.loaded_file and self.loaded_file.parent.is_dir():
+                serve_dir = self.loaded_file.parent
+            else:
+                serve_dir = default_target_dir()
+
+        try:
+            srv = C64StudioFTPServer(
+                serve_dir,
+                port=port if port is not None else DEFAULT_FTP_PORT,
+                lan_only=True,
+            )
+            st = srv.start()
+            self._ftp_server = srv
+            btn = self.menu_buttons.get("btn-ftp-server")
+            if btn is not None and btn.winfo_exists():
+                btn.configure(text=f"STOP FTP [:{st.port}]")
+            self._write_log(
+                f"✓ Read-only LAN FTP server running at {st.url} (serving {st.root_dir})\n"
+                "  Browse this address in your C64 Ultimate 1.2.1 FTP Client to load .prg, .d64, .crt, and .cfg."
+            )
+            self.notify(f"FTP SERVER LIVE: {st.url}")
+        except Exception as exc:
+            self._write_log(f"FTP Server Error: {exc}")
+            self.notify(f"FTP SERVER ERROR: {exc}", severity="error")
+
+    def refresh_symbols_panel(self, target: Optional[Path] = None) -> list[DebugSymbol]:
+        """Parse KickAssembler/ACME/CC65/Oscar64 debug symbols and populate the 6:SYMBOLS panel."""
+        probe = target or self.last_prg_path or self.loaded_file
+        if probe is None:
+            self._loaded_symbols = []
+            self._filtered_symbols = []
+            self.sym_title_lbl.configure(text="MONITOR DEBUG SYMBOLS (BUILD A PROJECT TO POPULATE)")
+            self._render_symbols_list()
+            return []
+
+        syms, files = load_symbols_for_project(probe)
+        self._loaded_symbols = syms
+        src_desc = ", ".join(p.name for p in files) if files else "none found"
+        self.sym_title_lbl.configure(
+            text=f"MONITOR DEBUG SYMBOLS: {len(syms)} LABEL(S)  [{src_desc}]"
+        )
+        self._render_symbols_list()
+        return syms
+
+    def _render_symbols_list(self) -> None:
+        if not hasattr(self, "symbols_listbox") or not self.symbols_listbox.winfo_exists():
+            return
+        query = self.sym_filter_var.get() if hasattr(self, "sym_filter_var") else ""
+        filtered = filter_symbols(self._loaded_symbols, query)
+        self._filtered_symbols = filtered
+        self.symbols_listbox.delete(0, tk.END)
+        if not filtered:
+            self.symbols_listbox.insert(
+                tk.END,
+                "  (No matching debug symbols — build with F7 to emit .sym/.vs/.lbl files)",
+            )
+            return
+        for sym in filtered:
+            self.symbols_listbox.insert(
+                tk.END,
+                f"  {sym.hex_address}   {sym.name:<28}  [{sym.kind}]  ({sym.source_format})",
+            )
+
+    def action_copy_selected_symbol(self) -> Optional[str]:
+        """Copy the selected symbol's hex address (`$XXXX`) to clipboard for the C64U monitor."""
+        sel = self.symbols_listbox.curselection() if hasattr(self, "symbols_listbox") else ()
+        if not sel or sel[0] >= len(self._filtered_symbols):
+            return None
+        sym = self._filtered_symbols[sel[0]]
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(sym.hex_address)
+        except tk.TclError:
+            pass
+        self._write_log(f"Copied monitor address {sym.hex_address} ({sym.name}) to clipboard.")
+        self.notify(f"COPIED {sym.hex_address} ({sym.name.upper()})")
+        return sym.hex_address
+
+    def action_export_symbols_vs(self, output_path: Optional[Path] = None) -> Optional[Path]:
+        """Export currently loaded debug symbols in VICE `.vs` monitor label format."""
+        if not self._loaded_symbols:
+            self.refresh_symbols_panel()
+        if not self._loaded_symbols:
+            self.notify("NO DEBUG SYMBOLS TO EXPORT", severity="warning")
+            return None
+        base = self.last_prg_path or self.loaded_file
+        out = output_path or (base.with_suffix(".vs") if base else Path("./symbols.vs").resolve())
+        out.write_text(export_vice_symbols(self._loaded_symbols), encoding="utf-8", newline="\n")
+        self._write_log(f"✓ Exported {len(self._loaded_symbols)} debug symbols to {out}")
+        self.notify(f"EXPORTED {out.name.upper()}")
+        return out
+
+    def action_package_release(
+        self,
+        *,
+        version: str = "1.0",
+        include_crt: bool = True,
+        pal_ntsc: bool = False,
+        on_done: Optional[Callable[[Optional[Path]], None]] = None,
+    ) -> None:
+        """Build, then package .prg + .d64 + optional .crt + .cfg + README.txt into one release .zip."""
+        def _pack(prg: Path) -> None:
+            self._pulse_raster_border("PACKAGING RELEASE ARCHIVE (.ZIP)", 550)
+            manifest = self._project_manifest()
+            res = package_release(
+                prg,
+                version=version,
+                include_d64=True,
+                include_crt=include_crt,
+                include_cfg=True,
+                pal_ntsc_variants=pal_ntsc,
+                source_path=self.loaded_file if (self.loaded_file and self.loaded_file.is_file()) else None,
+                manifest_path=manifest,
+            )
+            if res.ok:
+                self.last_release_zip_path = res.zip_path
+                self._write_log(f"✓ {res.summary()}")
+                self.notify(f"PACKAGED {res.zip_path.name.upper()} ({res.zip_size_bytes:,} BYTES)")
+                if on_done:
+                    on_done(res.zip_path)
+            else:
+                self._write_log(f"✗ {res.summary()}")
+                self.notify(f"PACKAGE RELEASE FAILED: {res.error}", severity="error")
+                if on_done:
+                    on_done(None)
+
+        self._build_program(_pack, package_extra=False)
 
     def action_load_prg_only(self) -> None:
         """Build, then put the program in C64 RAM without starting it."""
@@ -9324,6 +9662,12 @@ class C64StudioApp:
         self.action_run_c64u()
 
     def action_quit(self) -> None:
+        if self._ftp_server is not None:
+            try:
+                self._ftp_server.stop()
+            except Exception:
+                pass
+            self._ftp_server = None
         if self.root.winfo_exists():
             self.root.quit()
             self.root.destroy()

@@ -86,13 +86,13 @@ def create_tool_definitions() -> List[Dict[str, Any]]:
         },
         {
             "name": "c64_run_binary",
-            "description": "Uploads and executes an existing compiled .prg binary directly onto the C64U hardware via DMA.",
+            "description": "Uploads and executes an existing compiled .prg or .crt binary directly onto the C64U hardware via DMA/REST.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "prg_path": {
                         "type": "string",
-                        "description": "Path to the .prg file."
+                        "description": "Path to the .prg or .crt file."
                     }
                 },
                 "required": ["prg_path"]
@@ -225,6 +225,75 @@ def create_tool_definitions() -> List[Dict[str, Any]]:
             }
         },
         {
+            "name": "c64_build_crt",
+            "description": "Wraps a compiled .prg (or compiles a source file first) into a bootable EasyFlash .crt cartridge image for C64 Ultimate Firmware 1.2.1 and writes its per-title .cfg file.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input_path": {
+                        "type": "string",
+                        "description": "Path to a .prg binary or .asm/.c/.py source file."
+                    },
+                    "output_crt": {
+                        "type": "string",
+                        "description": "Optional output .crt file path."
+                    },
+                    "title": {
+                        "type": "string",
+                        "description": "Optional cartridge title (up to 32 ASCII characters)."
+                    },
+                    "run_on_c64u": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "If true, immediately upload and run the generated .crt on the C64U."
+                    }
+                },
+                "required": ["input_path"]
+            }
+        },
+        {
+            "name": "c64_list_symbols",
+            "description": "Parses KickAssembler (.sym/.vs), ACME (.lbl), CC65 (.lbl), or Oscar64 (.lbl) debug symbol files and returns labels next to hex addresses for use in the C64 Ultimate 1.2.1 machine code monitor.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target_path": {
+                        "type": "string",
+                        "description": "Path to a symbol file (.sym/.vs/.lbl), compiled .prg, source file, or build directory."
+                    },
+                    "query": {
+                        "type": "string",
+                        "description": "Optional substring or hex address filter (e.g. 'irq' or '$0810')."
+                    }
+                },
+                "required": ["target_path"]
+            }
+        },
+        {
+            "name": "c64_package_release",
+            "description": "Packages a release .zip in one step containing .prg, 1541 .d64, optional EasyFlash .crt, C64 Ultimate 1.2.1 per-title .cfg, and README.txt (with optional PAL/NTSC variants) ready for itch.io, CSDb, or competitions.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "prg_path": {
+                        "type": "string",
+                        "description": "Path to the compiled .prg binary."
+                    },
+                    "output_zip": {
+                        "type": "string",
+                        "description": "Optional output .zip path."
+                    },
+                    "title": {"type": "string"},
+                    "version": {"type": "string", "default": "1.0"},
+                    "author": {"type": "string", "default": ""},
+                    "include_d64": {"type": "boolean", "default": True},
+                    "include_crt": {"type": "boolean", "default": True},
+                    "pal_ntsc_variants": {"type": "boolean", "default": False}
+                },
+                "required": ["prg_path"]
+            }
+        },
+        {
             "name": "c64_status",
             "description": "Checks connectivity and retrieves firmware and device information from the C64U hardware.",
             "inputSchema": {
@@ -318,29 +387,35 @@ class MCPServerHandler:
                     source_path=src_obj if (src_obj and src_obj.exists()) else None,
                     prg_path=result.output_prg,
                 )
+                cfg_note = (
+                    f"\nPer-Title Config: {result.output_cfg.name}"
+                    if result.output_cfg and result.output_cfg.is_file()
+                    else ""
+                )
                 return (
                     f"✅ Successfully compiled {Path(src_path).name} to {result.output_prg.name} "
-                    f"({report.prg_size_bytes} bytes) and launched on C64U via DMA.\n"
+                    f"({report.prg_size_bytes} bytes) and launched on C64U via DMA.{cfg_note}\n"
                     f"Runner Response: {res}\n\n"
                     f"{report.format_report(include_full_screen=True)}"
                 )
 
             elif name == "c64_run_binary":
-                prg_path = Path(args.get("prg_path"))
-                if not prg_path.exists():
-                    return f"❌ File not found: {prg_path}"
+                bin_path = Path(args.get("prg_path"))
+                if not bin_path.exists():
+                    return f"❌ File not found: {bin_path}"
+                is_crt = bin_path.suffix.lower() == ".crt"
                 emit_studio_bridge_event(
                     "start",
                     name,
-                    summary=f"DMA uploading {prg_path.name} to C64U",
-                    prg_path=prg_path,
+                    summary=f"Uploading {bin_path.name} to C64U",
+                    prg_path=bin_path,
                 )
-                res = self.client.run_prg(prg_path)
+                res = self.client.run_crt(bin_path) if is_crt else self.client.run_prg(bin_path)
                 report = self.validator.validate_deployment(
                     client=self.client,
-                    source_name=prg_path.name,
-                    prg_path=prg_path,
-                    execution_mode="DMA_RUN",
+                    source_name=bin_path.name,
+                    prg_path=bin_path,
+                    execution_mode="CRT_RUN" if is_crt else "DMA_RUN",
                     load_and_exec_success=True,
                     runner_response=str(res),
                 )
@@ -348,11 +423,11 @@ class MCPServerHandler:
                     "done",
                     name,
                     ok=True,
-                    summary=f"DMA executed {prg_path.name} on C64U",
-                    prg_path=prg_path,
+                    summary=f"Executed {bin_path.name} on C64U",
+                    prg_path=bin_path,
                 )
                 return (
-                    f"✅ Executed {prg_path.name} on C64U via DMA: {res}\n\n"
+                    f"✅ Executed {bin_path.name} on C64U: {res}\n\n"
                     f"{report.format_report(include_full_screen=True)}"
                 )
 
@@ -450,6 +525,82 @@ class MCPServerHandler:
                 text = args.get("text", "")
                 res = self.client.send_keys(text)
                 return f"✅ Keystrokes sent to keyboard buffer: {res}"
+
+            elif name == "c64_build_crt":
+                from .crt import save_prg_to_crt
+                from .title_config import write_title_config
+
+                in_path = Path(args.get("input_path"))
+                if not in_path.is_file():
+                    return f"❌ File not found: {in_path}"
+                if in_path.suffix.lower() == ".prg":
+                    prg_path = in_path
+                    src_for_cfg = None
+                else:
+                    comp = self.compiler.compile(in_path)
+                    if not comp.success or not comp.output_prg:
+                        return f"❌ Compilation failed: {comp.error_message or comp.stderr or comp.stdout}"
+                    prg_path = comp.output_prg
+                    src_for_cfg = in_path
+                out_crt = save_prg_to_crt(
+                    prg_path,
+                    crt_path=args.get("output_crt"),
+                    title=args.get("title"),
+                )
+                cfg_path = write_title_config(out_crt, source_path=src_for_cfg)
+                run_msg = ""
+                if args.get("run_on_c64u"):
+                    run_res = self.client.run_crt(out_crt)
+                    run_msg = f"\nLaunched on C64U: {run_res}"
+                emit_studio_bridge_event(
+                    "done",
+                    name,
+                    ok=True,
+                    summary=f"Built EasyFlash {out_crt.name} ({out_crt.stat().st_size:,} bytes) + {cfg_path.name}",
+                    prg_path=out_crt,
+                )
+                return (
+                    f"✅ Built EasyFlash cartridge {out_crt.name} ({out_crt.stat().st_size:,} bytes) "
+                    f"and per-title config {cfg_path.name}.{run_msg}"
+                )
+
+            elif name == "c64_list_symbols":
+                from .symbols import filter_symbols, format_monitor_table, load_symbols_for_project
+
+                target_path = Path(args.get("target_path"))
+                syms, files = load_symbols_for_project(target_path)
+                query = str(args.get("query") or "")
+                filtered = filter_symbols(syms, query)
+                src_note = ", ".join(p.name for p in files) if files else "none"
+                return (
+                    f"🔎 Debug Symbols ({len(filtered)}/{len(syms)} shown; sources: {src_note}):\n"
+                    f"{format_monitor_table(filtered, max_rows=200)}"
+                )
+
+            elif name == "c64_package_release":
+                from .release_packager import package_release
+
+                prg_path = Path(args.get("prg_path"))
+                res = package_release(
+                    prg_path,
+                    output_zip=args.get("output_zip"),
+                    title=args.get("title"),
+                    version=str(args.get("version") or "1.0"),
+                    author=str(args.get("author") or ""),
+                    include_d64=bool(args.get("include_d64", True)),
+                    include_crt=bool(args.get("include_crt", True)),
+                    pal_ntsc_variants=bool(args.get("pal_ntsc_variants", False)),
+                )
+                if not res.ok:
+                    return f"❌ {res.summary()}"
+                emit_studio_bridge_event(
+                    "done",
+                    name,
+                    ok=True,
+                    summary=res.summary(),
+                    prg_path=res.zip_path,
+                )
+                return f"✅ {res.summary()}"
 
             elif name == "c64_status":
                 info = self.client.get_info()

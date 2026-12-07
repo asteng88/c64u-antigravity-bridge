@@ -63,6 +63,8 @@ class CompilationResult:
     asm_file: Optional[Path] = None
     output_tap: Optional[Path] = None
     output_d64: Optional[Path] = None
+    output_crt: Optional[Path] = None
+    output_cfg: Optional[Path] = None
     error_message: Optional[str] = None
 
     def to_tap(self, tap_path: Optional[Union[str, Path]] = None, tape_name: Optional[str] = None) -> Optional[Path]:
@@ -87,6 +89,42 @@ class CompilationResult:
         d64 = save_prg_to_d64(self.output_prg, d64_path=d64_path, disk_name=disk_name, disk_id=disk_id)
         self.output_d64 = d64
         return d64
+
+    def to_crt(
+        self,
+        crt_path: Optional[Union[str, Path]] = None,
+        title: Optional[str] = None,
+        entry_addr: Optional[int] = None,
+    ) -> Optional[Path]:
+        """Wrap the compiled PRG binary into a bootable EasyFlash .crt cartridge image."""
+        if not self.success or not self.output_prg or not self.output_prg.exists():
+            return None
+        from .crt import save_prg_to_crt
+        crt = save_prg_to_crt(self.output_prg, crt_path=crt_path, title=title, entry_addr=entry_addr)
+        self.output_crt = crt
+        return crt
+
+    def write_title_config(
+        self,
+        *,
+        source_path: Optional[Union[str, Path]] = None,
+        manifest_path: Optional[Union[str, Path]] = None,
+        config: Optional[object] = None,
+        cfg_path: Optional[Union[str, Path]] = None,
+    ) -> Optional[Path]:
+        """Write an Ultimate Firmware 3.15 per-title .cfg alongside the compiled PRG."""
+        if not self.success or not self.output_prg or not self.output_prg.exists():
+            return None
+        from .title_config import write_title_config
+        cfg = write_title_config(
+            self.output_prg,
+            config=config,  # type: ignore[arg-type]
+            source_path=source_path,
+            manifest_path=manifest_path,
+            cfg_path=cfg_path,
+        )
+        self.output_cfg = cfg
+        return cfg
 
 
 class CrossCompiler:
@@ -164,15 +202,19 @@ class CrossCompiler:
         output_prg: Optional[Union[Path, str]] = None,
         assembler: str = "auto",
         extra_flags: Optional[List[str]] = None,
+        write_cfg: bool = True,
+        title_config: Optional[object] = None,
     ) -> CompilationResult:
         """
-        Compile a source file into a C64 PRG.
+        Compile a source file into a C64 PRG (and write an Ultimate 3.15 per-title .cfg).
         
         Args:
             source_path: Path to source file (.asm, .s, .c, .cpp).
             output_prg: Optional destination .prg path.
             assembler: 'kickass', 'acme', 'oscar64', 'cc65', or 'auto'.
             extra_flags: Additional compiler flags.
+            write_cfg: When True (default), writes a sibling `<stem>.cfg` per-title config.
+            title_config: Optional `TitleConfig` override for the generated `.cfg`.
         """
         src = Path(source_path).resolve()
         if not src.exists():
@@ -189,13 +231,13 @@ class CrossCompiler:
         flags = extra_flags or []
 
         if asm == "kickass":
-            return self._compile_kickass(src, out, flags)
+            result = self._compile_kickass(src, out, flags)
         elif asm == "acme":
-            return self._compile_acme(src, out, flags)
+            result = self._compile_acme(src, out, flags)
         elif asm == "oscar64":
-            return self._compile_oscar64(src, out, flags)
+            result = self._compile_oscar64(src, out, flags)
         elif asm in ["cc65", "cl65"]:
-            return self._compile_cc65(src, out, flags)
+            result = self._compile_cc65(src, out, flags)
         else:
             return CompilationResult(
                 success=False,
@@ -204,6 +246,13 @@ class CrossCompiler:
                 stderr="",
                 error_message=f"Unsupported assembler/compiler target: {asm}",
             )
+
+        if write_cfg and result.success and result.output_prg and result.output_prg.exists():
+            try:
+                result.write_title_config(source_path=src, config=title_config)
+            except Exception:
+                pass
+        return result
 
     def _compile_kickass(self, src: Path, out: Path, flags: List[str]) -> CompilationResult:
         """Invoke KickAssembler via Java runtime."""
@@ -216,11 +265,37 @@ class CrossCompiler:
             "-o",
             str(out),
             "-vicesymbols",
+            "-symbolfile",
         ] + flags
 
         try:
             res = subprocess.run(cmd, capture_output=True, text=True, cwd=src.parent)
-            sym_file = out.with_suffix(".vs")
+            sym_file = out.with_suffix(".sym")
+            vs_file = out.with_suffix(".vs")
+            chosen_sym = sym_file if sym_file.exists() else (vs_file if vs_file.exists() else None)
+            return CompilationResult(
+                success=(res.returncode == 0 and out.exists()),
+                output_prg=out if out.exists() else None,
+                stdout=res.stdout,
+                stderr=res.stderr,
+                symbol_file=chosen_sym,
+                error_message=None if res.returncode == 0 else (res.stderr or res.stdout),
+            )
+        except Exception as e:
+            return CompilationResult(
+                success=False,
+                output_prg=None,
+                stdout="",
+                stderr=str(e),
+                error_message=f"KickAssembler execution error: {e}",
+            )
+
+    def _compile_acme(self, src: Path, out: Path, flags: List[str]) -> CompilationResult:
+        """Invoke ACME Cross-Assembler with `--symbollist` debug symbol output."""
+        sym_file = out.with_suffix(".lbl")
+        cmd = [self.acme_bin, "-f", "cbm", "--symbollist", str(sym_file), "-o", str(out), str(src)] + flags
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, cwd=src.parent)
             return CompilationResult(
                 success=(res.returncode == 0 and out.exists()),
                 output_prg=out if out.exists() else None,
@@ -235,33 +310,13 @@ class CrossCompiler:
                 output_prg=None,
                 stdout="",
                 stderr=str(e),
-                error_message=f"KickAssembler execution error: {e}",
-            )
-
-    def _compile_acme(self, src: Path, out: Path, flags: List[str]) -> CompilationResult:
-        """Invoke ACME Cross-Assembler."""
-        cmd = [self.acme_bin, "-f", "cbm", "-o", str(out), str(src)] + flags
-        try:
-            res = subprocess.run(cmd, capture_output=True, text=True, cwd=src.parent)
-            return CompilationResult(
-                success=(res.returncode == 0 and out.exists()),
-                output_prg=out if out.exists() else None,
-                stdout=res.stdout,
-                stderr=res.stderr,
-                error_message=None if res.returncode == 0 else (res.stderr or res.stdout),
-            )
-        except Exception as e:
-            return CompilationResult(
-                success=False,
-                output_prg=None,
-                stdout="",
-                stderr=str(e),
                 error_message=f"ACME execution error: {e}",
             )
 
     def _compile_cc65(self, src: Path, out: Path, flags: List[str]) -> CompilationResult:
-        """Invoke CC65 cl65 toolchain for C code."""
-        cmd = [self.cc65_bin, "-O", "-t", "c64", "-o", str(out), str(src)] + flags
+        """Invoke CC65 cl65 toolchain for C code with `-Ln` linker label file."""
+        sym_file = out.with_suffix(".lbl")
+        cmd = [self.cc65_bin, "-O", "-t", "c64", "-Ln", str(sym_file), "-o", str(out), str(src)] + flags
         try:
             res = subprocess.run(cmd, capture_output=True, text=True, cwd=src.parent)
             return CompilationResult(
@@ -269,6 +324,7 @@ class CrossCompiler:
                 output_prg=out if out.exists() else None,
                 stdout=res.stdout,
                 stderr=res.stderr,
+                symbol_file=sym_file if sym_file.exists() else None,
                 error_message=None if res.returncode == 0 else (res.stderr or res.stdout),
             )
         except Exception as e:
@@ -352,6 +408,23 @@ class CrossCompiler:
         res = self.compile(source_path=source_path, assembler=assembler, extra_flags=extra_flags)
         if res.success and res.output_prg:
             res.to_d64(d64_path=output_d64, disk_name=disk_name, disk_id=disk_id)
+        return res
+
+    def compile_to_crt(
+        self,
+        source_path: Union[Path, str],
+        output_crt: Optional[Union[Path, str]] = None,
+        title: Optional[str] = None,
+        entry_addr: Optional[int] = None,
+        assembler: str = "auto",
+        extra_flags: Optional[List[str]] = None,
+    ) -> CompilationResult:
+        """
+        Compile source file to PRG and wrap into a bootable EasyFlash .crt cartridge image.
+        """
+        res = self.compile(source_path=source_path, assembler=assembler, extra_flags=extra_flags)
+        if res.success and res.output_prg:
+            res.to_crt(crt_path=output_crt, title=title, entry_addr=entry_addr)
         return res
 
     def get_installed_kickass_version(self) -> Optional[str]:
