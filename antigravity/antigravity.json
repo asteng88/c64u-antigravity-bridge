@@ -6,15 +6,14 @@
         "run",
         "--no-sync",
         "--directory",
-        "C:\\Users\\asten\\OneDrive\\Documents\\Python\\pythonProject\\c64u-antigravity-bridge",
-        "c64u-bridge",
-        "mcp"
+        "P:\\c64u-antigravity-bridge",
+        "c64u-mcp"
       ],
       "env": {
-        "C64U_HOST": "172.16.4.64",
+        "C64U_HOST": "172.16.2.64",
         "C64U_PORT": "80",
-        "KICKASS_JAR": "C:\\Users\\asten\\OneDrive\\Documents\\Python\\pythonProject\\c64u-antigravity-bridge\\tools\\kickassembler\\KickAss.jar",
-        "C64U_PASSWORD": ""
+        "KICKASS_JAR": "P:\\c64u-antigravity-bridge\\tools\\kickassembler\\KickAss.jar",
+        "C64U_PASSWORD": "C64U1970"
       }
     }
   }
