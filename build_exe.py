@@ -93,6 +93,8 @@ def build_studio(py_exe: str) -> None:
         str(REPO_ROOT / "src"),
         "--collect-submodules",
         "c64u_bridge",
+        "--collect-submodules",
+        "pyftpdlib",
         "--add-data",
         f"{ASSETS_DIR}{sep}c64u_bridge/assets",
     ]
