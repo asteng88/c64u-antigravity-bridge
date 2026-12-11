@@ -642,7 +642,7 @@ def run_stdio_server():
                         "protocolVersion": "2024-11-05",
                         "serverInfo": {
                             "name": "c64u-antigravity-bridge",
-                            "version": "0.2.2"
+                            "version": "0.2.3"
                         },
                         "capabilities": {
                             "tools": {}
