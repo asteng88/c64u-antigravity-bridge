@@ -1186,16 +1186,32 @@ class AgySetupModal:
         effort_menu.pack(side=tk.LEFT)
         self.effort_menu = effort_menu
 
-        def _refresh_ui(msg: Optional[str] = None, detect_all: bool = False) -> None:
-            if detect_all:
-                self.all_statuses = self.connector.detect_all_clis()
+        def _refresh_ui(
+            msg: Optional[str] = None,
+            detect_all: bool = False,
+            fetch_models: bool = False,
+            prefetched_status: Optional[AgyStatus] = None,
+            prefetched_all: Optional[dict[str, AgyStatus]] = None,
+        ) -> None:
+            if prefetched_all is not None:
+                self.all_statuses = dict(prefetched_all)
+                self.status = self.all_statuses[self.provider]
+            elif prefetched_status is not None:
+                self.status = prefetched_status
+                self.all_statuses[self.provider] = self.status
+            elif detect_all:
+                self.all_statuses = self.connector.detect_all_clis(fetch_models=fetch_models)
                 self.status = self.all_statuses[self.provider]
             else:
-                self.status = self.connector.detect_cli(provider=self.provider)
+                self.status = self.connector.detect_cli(
+                    fetch_models=fetch_models, provider=self.provider
+                )
                 self.all_statuses[self.provider] = self.status
             if hasattr(parent, "cli_statuses"):
                 parent.cli_statuses.update(self.all_statuses)
             parent._refresh_agy_badge(self.status)
+            if hasattr(parent, "_refresh_agy_model_menu") and self.status.models:
+                parent._refresh_agy_model_menu(self.status.models)
             if not dlg.winfo_exists():
                 return
             tag = provider_short_tag(self.provider)
@@ -1221,12 +1237,14 @@ class AgySetupModal:
                 parent.set_ai_provider(chosen_prov, detect=False)
             else:
                 self.connector.provider = chosen_prov
-            if chosen_prov in self.all_statuses:
+            in_loop = getattr(parent, "_in_mainloop", False)
+            fetched_cache = getattr(self.connector, "_fetched_models", {})
+            need_fetch = in_loop and chosen_prov not in fetched_cache
+            if chosen_prov in self.all_statuses and not need_fetch:
                 self.status = self.all_statuses[chosen_prov]
+                _refresh_ui(prefetched_status=self.status)
             else:
-                self.status = self.connector.detect_cli(provider=chosen_prov)
-                self.all_statuses[chosen_prov] = self.status
-            _refresh_ui(detect_all=False)
+                _refresh_ui(detect_all=False, fetch_models=need_fetch)
             parent.notify(f"ACTIVE AI CLI: {provider_display_name(chosen_prov).upper()}")
 
         for pid, plabel in AI_PROVIDERS:
@@ -1250,11 +1268,37 @@ class AgySetupModal:
         self.provider_buttons = provider_btns
 
         def do_redetect() -> None:
-            _refresh_ui(detect_all=True)
-            tag = provider_short_tag(self.provider)
-            parent.notify(
-                f"{tag} CLI {'DETECTED v' + (self.status.version or '') if self.status.installed else 'NOT FOUND'}"
-            )
+            btn_detect.configure(state=tk.DISABLED, text="⏳ REFRESHING...")
+            status_bar.configure(text="Re-detecting AI CLIs and refreshing available models...")
+
+            def _worker() -> None:
+                all_sts = self.connector.detect_all_clis(fetch_models=True)
+
+                def _done() -> None:
+                    if dlg.winfo_exists():
+                        btn_detect.configure(state=tk.NORMAL, text="🔍 RE-DETECT")
+                    cur_st = all_sts.get(self.provider)
+                    m_cnt = max(0, len(cur_st.models) - 1) if cur_st and cur_st.models else 0
+                    done_msg = (
+                        f"{cur_st.status_message} ({m_cnt} models loaded)"
+                        if cur_st and cur_st.installed and m_cnt
+                        else (cur_st.status_message if cur_st else None)
+                    )
+                    _refresh_ui(msg=done_msg, prefetched_all=all_sts)
+                    tag = provider_short_tag(self.provider)
+                    parent.notify(
+                        f"{tag} CLI {'DETECTED v' + (self.status.version or '') + (f' ({m_cnt} MODELS)' if m_cnt else '') if self.status.installed else 'NOT FOUND'}"
+                    )
+
+                if getattr(parent, "_in_mainloop", False):
+                    parent.root.after(0, _done)
+                else:
+                    _done()
+
+            if getattr(parent, "_in_mainloop", False):
+                threading.Thread(target=_worker, daemon=True).start()
+            else:
+                _worker()
 
         def do_copy_cmd() -> None:
             dlg.clipboard_clear()
@@ -1265,9 +1309,10 @@ class AgySetupModal:
         def do_install_or_update() -> None:
             btn_install.configure(state=tk.DISABLED, text="⏳ WORKING...")
             disp = provider_display_name(self.provider)
-            status_bar.configure(text=f"Running official {disp} installer/updater... please wait.")
+            status_bar.configure(text=f"Checking/updating {disp} and refreshing available models... please wait.")
 
             def _worker() -> None:
+                prev_st = self.connector.last_statuses.get(self.provider)
                 if self.status.installed:
                     ok, msg = self.connector.update_cli(provider=self.provider)
                 else:
@@ -1277,13 +1322,17 @@ class AgySetupModal:
                         ),
                         provider=self.provider,
                     )
+                # Always ensure available models are freshly queried after checking/updating the CLI
+                updated_st = self.connector.last_statuses.get(self.provider)
+                if updated_st is None or updated_st is prev_st:
+                    updated_st = self.connector.detect_cli(fetch_models=True, provider=self.provider)
 
                 def _done() -> None:
                     parent._write_log(f"{'✓' if ok else '✗'} {disp}: {msg}")
                     parent.notify(msg[:56].upper(), severity="information" if ok else "error")
                     if dlg.winfo_exists():
                         btn_install.configure(state=tk.NORMAL)
-                        _refresh_ui(msg)
+                    _refresh_ui(msg, prefetched_status=updated_st)
 
                 if getattr(parent, "_in_mainloop", False):
                     parent.root.after(0, _done)
@@ -8680,6 +8729,27 @@ class C64StudioApp:
         if detect:
             st = self.agy.detect_cli(provider=prov)
             self.cli_statuses[prov] = st
+            if getattr(self, "_in_mainloop", False) and st.installed:
+                fetched_cache = getattr(self.agy, "_fetched_models", {})
+                if prov not in fetched_cache:
+                    def _bg_fetch_models(target_prov: str = prov) -> None:
+                        fresh = self.agy.detect_cli(fetch_models=True, provider=target_prov)
+
+                        def _apply_fresh() -> None:
+                            if not self.root.winfo_exists():
+                                return
+                            self.cli_statuses[target_prov] = fresh
+                            if self._active_provider() == target_prov:
+                                self._refresh_agy_badge(fresh)
+                                if fresh.models:
+                                    self._refresh_agy_model_menu(fresh.models)
+
+                        try:
+                            self.root.after(0, _apply_fresh)
+                        except (tk.TclError, RuntimeError):
+                            pass
+
+                    threading.Thread(target=_bg_fetch_models, daemon=True).start()
         else:
             st = self.cli_statuses.get(prov) or AgyStatus(
                 installed=False,
@@ -8878,7 +8948,12 @@ class C64StudioApp:
             all_statuses=self.cli_statuses,
         )
         self._last_agy_modal = modal
-        modal.show_tk(self, callback=lambda updated: self._refresh_agy_badge(updated))
+        def _on_setup_close(updated: AgyStatus) -> None:
+            self._refresh_agy_badge(updated)
+            if updated and updated.models:
+                self._refresh_agy_model_menu(updated.models)
+
+        modal.show_tk(self, callback=_on_setup_close)
 
     def action_launch_agy_terminal(self) -> None:
         """Open an interactive AI CLI terminal window rooted in the workspace with live C64 Studio sync."""

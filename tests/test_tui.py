@@ -2372,6 +2372,166 @@ def test_setup_bridge_configures_both_antigravity_and_claude(tmp_path, monkeypat
     assert saved_prefs["ai_provider"] == "claude"
 
 
+def test_update_cli_refreshes_and_preserves_available_models(tmp_path):
+    """Verify update_cli() queries live models and subsequent detect_cli(fetch_models=False) preserves them."""
+    from unittest.mock import MagicMock, patch
+    from c64u_bridge.agy_cli import AgyCliConnector
+
+    fake_agy = tmp_path / "agy.exe"
+    fake_agy.write_text("fake", encoding="utf-8")
+    fake_claude = tmp_path / "claude.exe"
+    fake_claude.write_text("fake", encoding="utf-8")
+
+    conn = AgyCliConnector(agy_bin=str(fake_agy), claude_bin=str(fake_claude), workspace_dir=tmp_path)
+
+    def _fake_subprocess(cmd, **_kwargs):
+        args = [str(c) for c in cmd[1:]]
+        exe_name = Path(cmd[0]).name.lower()
+        if "claude" in exe_name:
+            if args == ["--version"]:
+                return MagicMock(returncode=0, stdout="2.1.325 (Claude Code)\n", stderr="")
+            if args == ["mcp", "list"]:
+                return MagicMock(returncode=0, stdout="c64u-bridge\n", stderr="")
+            if args == ["--help"]:
+                return MagicMock(
+                    returncode=0,
+                    stdout="  --model <model>  Provide an alias (e.g. 'fable', 'opus', or 'sonnet')\n",
+                    stderr="",
+                )
+        if args == ["update"]:
+            return MagicMock(returncode=0, stdout="Already up to date (v1.5.29).\n", stderr="")
+        if args == ["--version"]:
+            return MagicMock(returncode=0, stdout="1.5.29\n", stderr="")
+        if args == ["mcp", "list"]:
+            return MagicMock(returncode=0, stdout="c64u-bridge\n", stderr="")
+        if args == ["models"]:
+            return MagicMock(
+                returncode=0,
+                stdout=(
+                    "gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n"
+                    "gemini-5-quantum-high\tGemini 5 Quantum (High)\n"
+                ),
+                stderr="Fetching available models...\n",
+            )
+        return MagicMock(returncode=0, stdout="", stderr="")
+
+    with patch("c64u_bridge.agy_cli.subprocess.run", side_effect=_fake_subprocess):
+        ok, msg = conn.update_cli(provider="agy")
+        assert ok is True
+        assert "2 models refreshed" in msg
+        model_ids = [mid for mid, _ in conn.last_statuses["agy"].models]
+        assert "gemini-5-quantum-high" in model_ids
+        assert "gemini-4-neon-xhigh" in model_ids
+
+        # Subsequent detect_cli(fetch_models=False) must NOT wipe out the fetched models
+        st_cached = conn.detect_cli(fetch_models=False, provider="agy")
+        assert "gemini-5-quantum-high" in [mid for mid, _ in st_cached.models]
+
+        # Claude live model alias discovery from --help
+        st_claude = conn.detect_cli(fetch_models=True, provider="claude")
+        assert "fable" in [mid for mid, _ in st_claude.models]
+
+
+def test_agy_setup_modal_update_and_redetect_refresh_both_model_menus(shared_root, tmp_path, monkeypatch):
+    """Verify clicking UPDATE CLI and RE-DETECT refreshes models in both AgySetupModal and main C64 Studio."""
+    from unittest.mock import patch
+    from c64u_bridge.agy_cli import AgyStatus
+    from c64u_bridge.c64_studio import AgySetupModal
+
+    settings_file = tmp_path / "studio_settings.json"
+    monkeypatch.setenv("C64U_STUDIO_SETTINGS", str(settings_file))
+    app = C64PythonToAsmApp(root=shared_root, skip_boot=True, start_maximized=False)
+    shared_root.update_idletasks()
+    app.set_ai_provider("agy", detect=False, persist=False)
+
+    initial_st = AgyStatus(
+        installed=True,
+        binary_path=tmp_path / "agy.exe",
+        version="1.5.20",
+        mcp_configured=True,
+        models=[("", "Default CLI Model"), ("old-model-v1", "Old Model v1")],
+        status_message="Antigravity CLI v1.5.20 detected",
+        provider="agy",
+    )
+    updated_st = AgyStatus(
+        installed=True,
+        binary_path=tmp_path / "agy.exe",
+        version="1.5.29",
+        mcp_configured=True,
+        models=[
+            ("", "Default CLI Model"),
+            ("gemini-4-neon-high", "Gemini 4 Neon (High)"),
+            ("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
+        ],
+        status_message="Antigravity CLI v1.5.29 detected",
+        provider="agy",
+    )
+    redetect_st = AgyStatus(
+        installed=True,
+        binary_path=tmp_path / "agy.exe",
+        version="1.5.30",
+        mcp_configured=True,
+        models=[
+            ("", "Default CLI Model"),
+            ("gemini-5-supernova-high", "Gemini 5 Supernova (High)"),
+        ],
+        status_message="Antigravity CLI v1.5.30 detected",
+        provider="agy",
+    )
+    claude_st = AgyStatus(
+        installed=False,
+        provider="claude",
+        status_message="Claude Code CLI (claude) not detected.",
+    )
+
+    def _menu_labels(opt_menu) -> list[str]:
+        m = opt_menu["menu"]
+        end = m.index("end")
+        if end is None:
+            return []
+        return [m.entrycget(i, "label") for i in range(end + 1)]
+
+    fetch_flags = []
+
+    def _detect_after_update(fetch_models=False, provider=None):
+        fetch_flags.append((provider, fetch_models))
+        return claude_st if provider == "claude" else updated_st
+
+    with patch.object(app.agy, "detect_cli", return_value=initial_st):
+        app.action_open_agy_setup()
+    modal = app._last_agy_modal
+    assert isinstance(modal, AgySetupModal)
+
+    # 1. Click UPDATE AGY CLI -> must fetch models and refresh BOTH modal & main Studio dropdowns
+    with patch.object(app.agy, "update_cli", return_value=(True, "Already up to date")), patch.object(
+        app.agy, "detect_cli", side_effect=_detect_after_update
+    ):
+        modal.install_btn.invoke()
+        shared_root.update_idletasks()
+
+    assert ("agy", True) in fetch_flags
+    assert any("Gemini 4 Neon (High)" in lbl for lbl in _menu_labels(modal.model_menu))
+    assert any("Gemini 4 Neon (High)" in lbl for lbl in _menu_labels(app.agy_model_menu))
+    assert any("Claude Opus 5.5 (High)" in lbl for lbl in _menu_labels(app.agy_model_menu))
+
+    # 2. Click RE-DETECT -> must call detect_all_clis(fetch_models=True) and refresh BOTH dropdowns
+    redetect_calls = []
+
+    def _detect_all(fetch_models=False):
+        redetect_calls.append(fetch_models)
+        return {"agy": redetect_st, "claude": claude_st}
+
+    with patch.object(app.agy, "detect_all_clis", side_effect=_detect_all):
+        modal.redetect_btn.invoke()
+        shared_root.update_idletasks()
+
+    assert redetect_calls == [True]
+    assert any("Gemini 5 Supernova (High)" in lbl for lbl in _menu_labels(modal.model_menu))
+    assert any("Gemini 5 Supernova" in lbl for lbl in _menu_labels(app.agy_model_menu))
+    modal.close_btn.invoke()
+
+
+
 
 
 

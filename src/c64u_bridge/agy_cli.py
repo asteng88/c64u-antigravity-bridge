@@ -52,12 +52,14 @@ AI_PROVIDERS: Tuple[Tuple[str, str], ...] = (
 
 DEFAULT_AGY_MODELS: List[Tuple[str, str]] = [
     ("", "Default CLI Model"),
-    ("gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium)"),
-    ("gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"),
-    ("gemini-4-carbon-medium", "Gemini 4 Carbon (Medium)"),
+    ("gemini-4-neon-high", "Gemini 4 Neon (High)"),
+    ("gemini-4-neon-medium", "Gemini 4 Neon (Medium)"),
     ("gemini-4-carbon-high", "Gemini 4 Carbon (High)"),
-    ("gemini-4-argon-medium", "Gemini 4 Argon (Medium)"),
-    ("gemini-3.8-flash-high", "Gemini 3.8 Flash (High)"),
+    ("gemini-4-carbon-medium", "Gemini 4 Carbon (Medium)"),
+    ("gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"),
+    ("gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium)"),
+    ("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
+    ("claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High)"),
 ]
 
 DEFAULT_CLAUDE_MODELS: List[Tuple[str, str]] = [
@@ -423,6 +425,7 @@ class AgyCliConnector:
         self.workspace_dir = (workspace_dir or Path.cwd()).resolve()
         self.last_status: Optional[AgyStatus] = None
         self.last_statuses: Dict[str, AgyStatus] = {}
+        self._fetched_models: Dict[str, List[Tuple[str, str]]] = {}
 
     @staticmethod
     def candidate_binary_paths(provider: str = "agy") -> List[Path]:
@@ -595,26 +598,11 @@ class AgyCliConnector:
             except Exception:
                 pass
 
-        models = list(default_models)
-        if fetch_models and prov == "agy":
-            try:
-                mod_res = subprocess.run(
-                    [str(bin_path), "models"],
-                    capture_output=True,
-                    text=True,
-                    timeout=8.0,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                )
-                parsed_models: List[Tuple[str, str]] = [("", "Default CLI Model")]
-                for line in (mod_res.stdout or "").splitlines():
-                    if "\t" in line:
-                        mid, mlabel = line.split("\t", 1)
-                        if mid.strip():
-                            parsed_models.append((mid.strip(), mlabel.strip()))
-                if len(parsed_models) > 1:
-                    models = parsed_models
-            except Exception:
-                pass
+        models = list(self._fetched_models.get(prov) or default_models)
+        if fetch_models:
+            fetched = self.fetch_available_models(bin_path=bin_path, provider=prov)
+            if fetched:
+                models = fetched
 
         ver_disp = f"v{version_str}" if version_str else "(unknown version)"
         status = AgyStatus(
@@ -634,6 +622,91 @@ class AgyCliConnector:
         if prov == self.provider:
             self.last_status = status
         return status
+
+    def fetch_available_models(
+        self,
+        bin_path: Optional[Path] = None,
+        provider: Optional[str] = None,
+    ) -> List[Tuple[str, str]]:
+        """Query the installed AI CLI for currently available models and cache the result."""
+        prov = normalize_provider(provider or self.provider)
+        exe = bin_path or self.find_binary(provider=prov)
+        fallback = list(self._fetched_models.get(prov) or default_models_for_provider(prov))
+        if exe is None:
+            return fallback
+
+        if prov == "agy":
+            try:
+                mod_res = subprocess.run(
+                    [str(exe), "models"],
+                    capture_output=True,
+                    text=True,
+                    timeout=15.0,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                parsed_models: List[Tuple[str, str]] = [("", "Default CLI Model")]
+                seen: set[str] = {""}
+                for line in (mod_res.stdout or "").splitlines():
+                    stripped = line.strip()
+                    if not stripped:
+                        continue
+                    if "\t" in line:
+                        mid, mlabel = line.split("\t", 1)
+                        mid = mid.strip()
+                        mlabel = mlabel.strip() or mid
+                    else:
+                        # Skip progress/header lines if stdout ever contains them
+                        parts = stripped.split(None, 1)
+                        if len(parts) < 2 or not re.match(r"^[a-z0-9][a-z0-9._-]{2,}$", parts[0]):
+                            continue
+                        mid, mlabel = parts[0].strip(), parts[1].strip()
+                    if mid and mid not in seen:
+                        seen.add(mid)
+                        parsed_models.append((mid, mlabel))
+                if len(parsed_models) > 1:
+                    self._fetched_models[prov] = list(parsed_models)
+                    return parsed_models
+            except Exception:
+                pass
+            return fallback
+
+        # Claude Code CLI: start with standard aliases and enrich with any aliases exposed by
+        # `claude --help` (e.g. 'fable', 'opus', 'sonnet') or configured in ~/.claude/settings.json.
+        parsed_claude: List[Tuple[str, str]] = list(DEFAULT_CLAUDE_MODELS)
+        seen_c: set[str] = {mid for mid, _ in parsed_claude}
+        try:
+            help_res = subprocess.run(
+                [str(exe), "--help"],
+                capture_output=True,
+                text=True,
+                timeout=8.0,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            help_text = (help_res.stdout or "") + "\n" + (help_res.stderr or "")
+            m_block = re.search(r"--model\s+<model>(.+?)(?:\n\s+--|\nCommands:|\Z)", help_text, re.DOTALL)
+            if m_block:
+                aliases = re.findall(r"'([a-zA-Z0-9._-]+)'", m_block.group(1))
+                for alias in aliases:
+                    low = alias.strip().lower()
+                    if low and low not in seen_c:
+                        seen_c.add(low)
+                        parsed_claude.append((low, f"Claude {low.capitalize()} (Alias)"))
+        except Exception:
+            pass
+
+        settings_file = Path.home() / ".claude" / "settings.json"
+        if settings_file.is_file():
+            try:
+                cfg = json.loads(settings_file.read_text(encoding="utf-8", errors="ignore"))
+                cfg_model = str(cfg.get("model", "") or "").strip()
+                if cfg_model and cfg_model not in seen_c:
+                    seen_c.add(cfg_model)
+                    parsed_claude.append((cfg_model, f"{cfg_model} (Configured)"))
+            except Exception:
+                pass
+
+        self._fetched_models[prov] = list(parsed_claude)
+        return parsed_claude
 
     def detect_all_clis(self, fetch_models: bool = False) -> Dict[str, AgyStatus]:
         """Detect both Antigravity (`agy`) and Claude Code (`claude`) CLIs."""
@@ -684,7 +757,7 @@ class AgyCliConnector:
             if res.stdout:
                 for ln in res.stdout.strip().splitlines()[-6:]:
                     _emit(ln)
-            st = self.detect_cli(provider=prov)
+            st = self.detect_cli(fetch_models=True, provider=prov)
             if st.installed and st.binary_path:
                 if prov == "agy":
                     try:
@@ -718,10 +791,13 @@ class AgyCliConnector:
                 timeout=120.0,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
-            st = self.detect_cli(provider=prov)
+            st = self.detect_cli(fetch_models=True, provider=prov)
             out = ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
+            model_count = max(0, len(st.models) - 1)
+            models_suffix = f" ({model_count} models refreshed)" if model_count else ""
             if res.returncode == 0:
-                return True, out or f"{disp_name} updated (v{st.version})."
+                base_msg = out or f"{disp_name} updated (v{st.version})."
+                return True, f"{base_msg}{models_suffix}"
             return False, out or f"Update exited with code {res.returncode}"
         except Exception as exc:
             return False, f"Failed to run `{prov} update`: {exc}"
