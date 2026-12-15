@@ -16,16 +16,27 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
-from .client import C64UClient
+from .client import C64UClient, check_firmware_version
 from .compiler import CompilationResult
+from .crt import extract_basic_sys_entry
+from .monitor_sync import (
+    MemoryByteDiff,
+    diff_memory_snapshots,
+    diff_watched_memory_maps,
+    extract_breakpoints_from_source,
+    resolve_breakpoint_spec,
+)
 from .prg_decompiler import C64_COLOR_NAMES
+from .raster_profiler import profile_source_file
 from .screen import format_screen, screen_code_to_ascii
+from .symbols import load_symbols_for_project
 
 
 DEFAULT_STATE_FILE = Path(".c64u_last_deployment.json")
@@ -65,7 +76,9 @@ class DeploymentValidationReport:
     c64u_host: str = ""
     c64u_port: int = 80
     firmware_version: str = "OFFLINE"
+    firmware_warning: Optional[str] = None
     device_info: Dict[str, Any] = field(default_factory=dict)
+    monitor_hint: str = ""
     # 3. Program Load & Execution status
     execution_mode: str = "DMA_RUN"
     load_and_exec_success: bool = False
@@ -83,6 +96,13 @@ class DeploymentValidationReport:
     watched_memory: Dict[str, str] = field(default_factory=dict)
     # 6. Differences from previous deployment
     diff: DeploymentDiff = field(default_factory=DeploymentDiff)
+    # 7. C64U v1.2+ Machine Code Monitor sync (breakpoints & byte-level memory diffs)
+    monitor_breakpoints: List[Dict[str, Any]] = field(default_factory=list)
+    memory_byte_diffs: List[Dict[str, Any]] = field(default_factory=list)
+    monitor_sync_commands: List[str] = field(default_factory=list)
+    # 8. Per-Scanline Cycle Budget & Bad-Line Profiler
+    raster_profile: Optional[Dict[str, Any]] = None
+    raster_profile_text: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize report state for JSON persistence and diffing."""
@@ -101,7 +121,9 @@ class DeploymentValidationReport:
             "c64u_host": self.c64u_host,
             "c64u_port": self.c64u_port,
             "firmware_version": self.firmware_version,
+            "firmware_warning": self.firmware_warning,
             "device_info": self.device_info,
+            "monitor_hint": self.monitor_hint,
             "execution_mode": self.execution_mode,
             "load_and_exec_success": self.load_and_exec_success,
             "runner_response": self.runner_response,
@@ -112,6 +134,10 @@ class DeploymentValidationReport:
             "active_screen_rows": self.active_screen_rows,
             "registers": self.registers,
             "watched_memory": self.watched_memory,
+            "monitor_breakpoints": self.monitor_breakpoints,
+            "memory_byte_diffs": self.memory_byte_diffs,
+            "monitor_sync_commands": self.monitor_sync_commands,
+            "raster_profile": self.raster_profile,
         }
 
     def format_report(self, include_full_screen: bool = True) -> str:
@@ -144,6 +170,8 @@ class DeploymentValidationReport:
         lines.append(
             f"    * Endpoint      : http://{self.c64u_host}:{self.c64u_port} | Firmware: {self.firmware_version}"
         )
+        if self.firmware_warning:
+            lines.append(f"    * WARNING       : {self.firmware_warning}")
         if self.device_info:
             extra_keys = [
                 f"{k}={v}"
@@ -212,6 +240,32 @@ class DeploymentValidationReport:
                 lines.append(f"    * Screen Diff   : {self.diff.screen_Wait_cells_changed} character cell(s) changed")
                 for sc in self.diff.screen_row_changes[:6]:
                     lines.append(f"        - {sc}")
+
+        if self.monitor_hint or self.monitor_sync_commands:
+            lines.append("[7] BREAK INTO MONITOR HINT & SYNC (C64U v1.2+ BUILT-IN MONITOR):")
+            for mline in self.monitor_hint.splitlines():
+                lines.append(f"    * {mline}")
+            if self.monitor_breakpoints:
+                bp_list = ", ".join(
+                    f"{bp.get('command')}" + (f" ({bp.get('label')})" if bp.get("label") else "")
+                    for bp in self.monitor_breakpoints[:8]
+                )
+                lines.append(f"    * Synced Breakpoints: {bp_list}")
+            if self.memory_byte_diffs:
+                lines.append(f"    * Live Memory Diffs ({len(self.memory_byte_diffs)} range(s)):")
+                for md in self.memory_byte_diffs[:6]:
+                    addr = int(md.get("address", 0))
+                    end_a = int(md.get("end_address", addr))
+                    span = f"${addr:04X}" if addr == end_a else f"${addr:04X}-${end_a:04X}"
+                    lines.append(
+                        f"        - {span} ({md.get('region_name', 'RAM')}): "
+                        f"[{md.get('old_hex', '')}] -> [{md.get('new_hex', '')}] | `{md.get('inspect_command', '')}`"
+                    )
+
+        if self.raster_profile_text:
+            lines.append("[8] PER-SCANLINE CYCLE BUDGET & BAD-LINE PROFILER:")
+            for rline in self.raster_profile_text.splitlines():
+                lines.append(f"    {rline}")
 
         lines.append("=" * 76)
         return "\n".join(lines)
@@ -391,6 +445,8 @@ class DeploymentValidator:
         execution_error: Optional[str] = None,
         settle_delay_sec: float = 0.08,
         watch_addresses: Optional[List[Tuple[int, int]]] = None,
+        source_path: Optional[Union[str, Path]] = None,
+        breakpoints: Optional[List[Union[int, str]]] = None,
     ) -> DeploymentValidationReport:
         """
         Collect compilation, firmware, execution, Screen RAM, register telemetry,
@@ -411,6 +467,7 @@ class DeploymentValidator:
         end_addr: Optional[int] = None
         prg_hash = ""
 
+        entry_addr: Optional[int] = None
         if resolved_prg and resolved_prg.is_file():
             raw_prg = resolved_prg.read_bytes()
             prg_size = len(raw_prg)
@@ -419,6 +476,7 @@ class DeploymentValidator:
                 load_addr = raw_prg[0] | (raw_prg[1] << 8)
                 payload_size = len(raw_prg) - 2
                 end_addr = load_addr + payload_size
+                entry_addr = extract_basic_sys_entry(raw_prg) or load_addr
 
         report = DeploymentValidationReport(
             timestamp=now_str,
@@ -445,16 +503,38 @@ class DeploymentValidator:
             info = client.get_info()
             report.c64u_connected = True
             report.device_info = dict(info) if isinstance(info, dict) else {"info": str(info)}
-            report.firmware_version = str(
-                report.device_info.get("version")
-                or report.device_info.get("firmware")
-                or report.device_info.get("product")
-                or "ONLINE"
-            )
+            fw = check_firmware_version(report.device_info)
+            report.firmware_version = fw.raw_version if fw.raw_version != "UNKNOWN" else "ONLINE"
+            report.firmware_warning = fw.warning_message
         except Exception as exc:
             report.c64u_connected = False
             if not report.execution_error:
                 report.execution_error = str(exc)
+
+        # Build "Break into Monitor" hint for the C64 Ultimate 1.2.1 built-in machine code monitor
+        hint_lines: List[str] = []
+        if report.firmware_warning:
+            hint_lines.append(
+                "Built-in Machine Code Monitor requires C64U Firmware 1.2.1+ (upgrade firmware to enable)."
+            )
+        else:
+            hint_lines.append(
+                "Press the Ultimate Menu button -> Machine Code Monitor (or Freeze) to break into monitor."
+            )
+        disasm_target = entry_addr if entry_addr is not None else (load_addr if load_addr is not None else 0x0810)
+        hint_lines.append(
+            f"Quick commands: `d {disasm_target:04X}` (disassemble entry), "
+            f"`m 0400 04FF` (Screen RAM), `m D000 D02E` (VIC-II regs)"
+        )
+        if resolved_prg is not None:
+            try:
+                syms, _ = load_symbols_for_project(resolved_prg)
+                if syms:
+                    top_syms = ", ".join(f"{s.name}=${s.address:04X}" for s in syms[:5])
+                    hint_lines.append(f"Debug symbols: {top_syms} (see 6:SYMBOLS tab for full address table)")
+            except Exception:
+                pass
+        report.monitor_hint = "\n".join(hint_lines)
 
         # If connected and program executed, wait briefly for 6510 init code to settle before sampling RAM
         if report.c64u_connected:
@@ -500,6 +580,80 @@ class DeploymentValidator:
 
         # Compute diff against previous deployment
         report.diff = _compute_diff(report, self._last_report_dict)
+
+        # Compute byte-level memory diffs & C64U v1.2+ monitor sync commands
+        byte_diffs: List[MemoryByteDiff] = []
+        if self._last_report_dict:
+            prev_screen = self._last_report_dict.get("raw_screen_codes") or []
+            if report.raw_screen_codes and len(prev_screen) == len(report.raw_screen_codes):
+                byte_diffs.extend(
+                    diff_memory_snapshots(
+                        0x0400,
+                        prev_screen,
+                        report.raw_screen_codes,
+                        region_name="Screen RAM",
+                        max_diffs=12,
+                    )
+                )
+            prev_watched = self._last_report_dict.get("watched_memory") or {}
+            if report.watched_memory and prev_watched:
+                byte_diffs.extend(diff_watched_memory_maps(prev_watched, report.watched_memory, max_diffs=12))
+
+        syms_for_bp = []
+        sym_probe = resolved_prg or (Path(source_path).resolve() if source_path else None)
+        if sym_probe is not None:
+            try:
+                syms_for_bp, _ = load_symbols_for_project(sym_probe)
+            except Exception:
+                syms_for_bp = []
+
+        bp_objs = []
+        resolved_source = Path(source_path).resolve() if source_path else None
+        if resolved_source and resolved_source.is_file() and resolved_source.suffix.lower() in (".asm", ".s", ".py", ".c", ".cpp"):
+            try:
+                bp_objs.extend(
+                    extract_breakpoints_from_source(
+                        resolved_source.read_text(encoding="utf-8", errors="ignore"),
+                        syms_for_bp,
+                    )
+                )
+            except OSError:
+                pass
+        if breakpoints:
+            for spec in breakpoints:
+                bp = resolve_breakpoint_spec(spec, syms_for_bp)
+                if bp is not None:
+                    bp_objs.append(bp)
+
+        report.monitor_breakpoints = [bp.to_dict() for bp in bp_objs]
+        report.memory_byte_diffs = [md.to_dict() for md in byte_diffs]
+        sync_cmds: List[str] = [bp.monitor_command() for bp in bp_objs]
+        sync_cmds.extend(md.inspect_command() for md in byte_diffs[:8])
+        report.monitor_sync_commands = sync_cmds
+
+        # Run Per-Scanline Cycle Budget & Bad-Line Profiler when source is available
+        if resolved_source and resolved_source.is_file() and resolved_source.suffix.lower() in (".asm", ".s", ".py", ".c", ".cpp"):
+            try:
+                yscroll = 3
+                active_sprites = 0
+                disp = report.registers.get("$D011/$D016 Display", "")
+                m_ctrl1 = re.search(r"CTRL1=\$([0-9A-Fa-f]{2})", disp)
+                if m_ctrl1:
+                    yscroll = int(m_ctrl1.group(1), 16) & 0x07
+                spr = report.registers.get("$D015/$D01A Spr/IRQ", "")
+                m_sp = re.search(r"SP_EN=\$([0-9A-Fa-f]{2})", spr)
+                if m_sp:
+                    active_sprites = bin(int(m_sp.group(1), 16)).count("1")
+
+                rprof = profile_source_file(
+                    resolved_source,
+                    yscroll=yscroll,
+                    active_sprites=active_sprites,
+                )
+                report.raster_profile = rprof.to_dict()
+                report.raster_profile_text = rprof.format_report()
+            except Exception:
+                pass
 
         # Save current report as the new baseline for next deployment
         if report.compilation_success:

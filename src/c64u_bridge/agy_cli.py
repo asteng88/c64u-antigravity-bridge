@@ -22,7 +22,7 @@ import subprocess
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 
 INSTALL_URL_PS1 = "https://antigravity.google/cli/install.ps1"
@@ -70,6 +70,99 @@ DEFAULT_CLAUDE_MODELS: List[Tuple[str, str]] = [
 ]
 
 AGY_EFFORT_LEVELS: Tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
+
+_EFFORT_ORDER_LONGEST: Tuple[str, ...] = ("xhigh", "medium", "high", "max", "low")
+_EFFORT_ID_RE = re.compile(
+    r"(?:^|[-_.\s/])(xhigh|medium|high|max|low)(?:$|[-_.\s/)])",
+    re.IGNORECASE,
+)
+_EFFORT_PAREN_RE = re.compile(
+    r"\(\s*(xhigh|medium|high|max|low)\s*\)",
+    re.IGNORECASE,
+)
+
+
+def infer_effort_from_model(model_id: str, label: str = "") -> Optional[str]:
+    """
+    Extract an explicit reasoning effort level (``low``, ``medium``, ``high``, ``xhigh``, ``max``)
+    encoded inside a model ID or display label (e.g. ``'gemini-4-neon-high'`` or
+    ``'Gemini 4 Neon (High)'``). Returns ``None`` if the model does not hardcode an effort tier.
+    """
+    for text in (model_id or "", label or ""):
+        s = text.strip()
+        if not s:
+            continue
+        m_paren = _EFFORT_PAREN_RE.search(s)
+        if m_paren:
+            val = m_paren.group(1).lower()
+            if val in AGY_EFFORT_LEVELS:
+                return val
+        m_id = _EFFORT_ID_RE.search(s)
+        if m_id:
+            val = m_id.group(1).lower()
+            if val in AGY_EFFORT_LEVELS:
+                return val
+    return None
+
+
+def _strip_effort_token(model_id: str) -> str:
+    """Return the base model stem with any trailing/embedded effort token removed."""
+    s = (model_id or "").strip().lower()
+    for eff in _EFFORT_ORDER_LONGEST:
+        if s.endswith(f"-{eff}") or s.endswith(f"_{eff}") or s.endswith(f" {eff}"):
+            return s[: -(len(eff) + 1)].strip("-_ ")
+    return s
+
+
+def match_model_for_effort(
+    model_id: str,
+    target_effort: str,
+    choices: Sequence[Tuple[str, str]],
+) -> Optional[str]:
+    """
+    If ``model_id`` has a sibling variant in ``choices`` matching ``target_effort``
+    (e.g. ``'gemini-4-neon-high'`` -> ``'gemini-4-neon-medium'``), return that sibling's ID.
+    """
+    eff = (target_effort or "").strip().lower()
+    if eff not in AGY_EFFORT_LEVELS or not (model_id or "").strip():
+        return None
+    base = _strip_effort_token(model_id)
+    if not base:
+        return None
+    for mid, lbl in choices:
+        if not mid:
+            continue
+        if _strip_effort_token(mid) == base and infer_effort_from_model(mid, lbl) == eff:
+            return mid
+    return None
+
+
+def available_efforts_for_model(
+    model_id: str,
+    choices: Sequence[Tuple[str, str]],
+    label: str = "",
+) -> Tuple[str, ...]:
+    """
+    Return the valid effort choices for ``model_id``.
+    - If the model has no built-in effort tier (e.g. Default CLI Model or Claude ``sonnet``),
+      returns all ``AGY_EFFORT_LEVELS``.
+    - If the model encodes an effort tier, returns the exact effort tiers available among
+      sibling variants of that same base model (e.g. ``('medium', 'high')`` or ``('high',)``).
+    """
+    inferred = infer_effort_from_model(model_id, label)
+    if inferred is None:
+        return AGY_EFFORT_LEVELS
+    base = _strip_effort_token(model_id)
+    found: List[str] = []
+    for mid, lbl in choices:
+        if mid and _strip_effort_token(mid) == base:
+            e = infer_effort_from_model(mid, lbl)
+            if e and e not in found:
+                found.append(e)
+    if inferred not in found:
+        found.append(inferred)
+    ordered = tuple(e for e in AGY_EFFORT_LEVELS if e in found)
+    return ordered or (inferred,)
 
 
 def normalize_provider(provider: Optional[str]) -> str:
@@ -912,10 +1005,11 @@ class AgyCliConnector:
         if not bin_path:
             return False, f"{disp_name} ({prov}) is not installed."
         extra: List[str] = []
+        eff = infer_effort_from_model(model) or effort.strip()
         if model.strip():
             extra.extend(["--model", model.strip()])
-        if effort.strip():
-            extra.extend(["--effort", effort.strip()])
+        if eff:
+            extra.extend(["--effort", eff])
         if initial_args:
             extra.extend(initial_args)
         try:
@@ -972,7 +1066,7 @@ class AgyCliConnector:
         active_file: Optional[Path] = None,
         include_code_context: bool = True,
         continue_conversation: bool = False,
-        exec_mode: str = "accept-edits",
+        exec_mode: str = "auto",
         model: str = "",
         effort: str = "",
         provider: Optional[str] = None,
@@ -1014,6 +1108,7 @@ class AgyCliConnector:
             include_code_context=include_code_context,
         )
 
+        eff = infer_effort_from_model(model) or effort.strip()
         cmd: List[str] = [str(bin_path)]
         if prov == "claude":
             claude_mode_map = {
@@ -1027,8 +1122,8 @@ class AgyCliConnector:
                 cmd.append("--continue")
             if model.strip():
                 cmd.extend(["--model", model.strip()])
-            if effort.strip():
-                cmd.extend(["--effort", effort.strip()])
+            if eff:
+                cmd.extend(["--effort", eff])
             cmd.extend(["--output-format", "stream-json", "--verbose", "--include-partial-messages", "-p", full_prompt])
         else:
             if exec_mode in {"accept-edits", "plan", "auto"}:
@@ -1037,8 +1132,8 @@ class AgyCliConnector:
                 cmd.append("--continue")
             if model.strip():
                 cmd.extend(["--model", model.strip()])
-            if effort.strip():
-                cmd.extend(["--effort", effort.strip()])
+            if eff:
+                cmd.extend(["--effort", eff])
             cmd.extend(["--output-format", "stream-json", "-p", full_prompt])
 
         text_chunks: List[str] = []

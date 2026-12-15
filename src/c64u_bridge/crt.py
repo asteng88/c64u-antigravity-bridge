@@ -73,6 +73,7 @@ CHIP_TYPE_FLASH = 2
 # Bank / capacity limits (C64 Ultimate Firmware 1.2.1 supports up to 4 MB cartridge ROM)
 BANK_HALF_SIZE = 0x2000  # 8 KB (ROML or ROMH)
 BANK_FULL_SIZE = 0x4000  # 16 KB (ROML + ROMH)
+STOCK_64K_BANKS = 4      # 4 x 16 KB = 64 KB stock EasyFlash image (e.g. Mappy C64)
 MAX_CARTRIDGE_BYTES = 4 * 1024 * 1024  # 4 MB
 MAX_BANKS_16K_4MB = MAX_CARTRIDGE_BYTES // BANK_FULL_SIZE  # 256 x 16 KB banks
 MAX_BANKS_8K_4MB = MAX_CARTRIDGE_BYTES // BANK_HALF_SIZE   # 512 x 8 KB banks
@@ -439,7 +440,7 @@ def create_crt(
 def banks_to_crt(
     banks: Sequence[bytes],
     *,
-    title: str = "C64 STUDIO 4MB CART",
+    title: str = "C64U STUDIO 4MB CART",
     hw_type: int = CRT_TYPE_GMOD3,
     load_address: int = 0x8000,
     exrom: int = 0,
@@ -525,10 +526,13 @@ def read_crt_file(path: Union[str, Path]) -> CRTImage:
 def prg_to_crt(
     prg_data: bytes,
     *,
-    title: str = "C64 STUDIO CART",
+    title: str = "C64U STUDIO CART",
     entry_addr: Optional[int] = None,
     extra_banks: Optional[Iterable[bytes]] = None,
     hw_type: int = CRT_TYPE_EASYFLASH,
+    reserve_save_bank: bool = False,
+    save_bank: int = 63,
+    stock_64k: bool = False,
 ) -> bytes:
     """
     Wrap a Commodore 64 `.prg` binary into a bootable EasyFlash `.crt` image.
@@ -616,6 +620,38 @@ def prg_to_crt(
                     )
                 bank_idx += 1
 
+    # Optional stock 64 KB EasyFlash layout (4 x 16 KB banks = 65,536 ROM bytes,
+    # e.g. Mappy C64 / Ternary Transformer distribution format)
+    if stock_64k and hw_type == CRT_TYPE_EASYFLASH:
+        present = {(c.bank, c.load_address) for c in chips}
+        for b in range(STOCK_64K_BANKS):
+            for addr in (0x8000, 0xA000):
+                if (b, addr) not in present:
+                    chips.append(
+                        CRTChip(
+                            chip_type=CHIP_TYPE_FLASH,
+                            bank=b,
+                            load_address=addr,
+                            data=b"\xff" * BANK_HALF_SIZE,
+                        )
+                    )
+                    present.add((b, addr))
+        chips.sort(key=lambda c: (c.bank, c.load_address))
+        bank_idx = max(bank_idx, STOCK_64K_BANKS)
+
+    # Optional erased EasyFlash flash save sector (e.g. Bank 63 ROML) for high scores via EAPI
+    if reserve_save_bank and hw_type == CRT_TYPE_EASYFLASH:
+        used_banks = {c.bank for c in chips}
+        target_save_bank = save_bank if save_bank not in used_banks else bank_idx
+        chips.append(
+            CRTChip(
+                chip_type=CHIP_TYPE_FLASH,
+                bank=target_save_bank,
+                load_address=0x8000,
+                data=b"\xff" * BANK_HALF_SIZE,
+            )
+        )
+
     return create_crt(
         chips,
         title=title,
@@ -632,6 +668,8 @@ def save_prg_to_crt(
     entry_addr: Optional[int] = None,
     extra_banks: Optional[Iterable[bytes]] = None,
     hw_type: int = CRT_TYPE_EASYFLASH,
+    reserve_save_bank: bool = False,
+    stock_64k: bool = False,
 ) -> Path:
     """Wrap an existing `.prg` file into an EasyFlash `.crt` cartridge image on disk."""
     src_prg = Path(prg_path).resolve()
@@ -646,6 +684,8 @@ def save_prg_to_crt(
         entry_addr=entry_addr,
         extra_banks=extra_banks,
         hw_type=hw_type,
+        reserve_save_bank=reserve_save_bank,
+        stock_64k=stock_64k,
     )
     out_crt.write_bytes(crt_bytes)
     return out_crt

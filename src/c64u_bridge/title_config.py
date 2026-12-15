@@ -38,8 +38,30 @@ JoystickSwapperMode = Literal[
 TurboControlMode = Literal["Off", "Manual", "U64 Turbo Registers", "TurboEnable Bit"]
 FilterResonance = Literal["Low", "High"]
 DigiLevel = Literal["Off", "Low", "Medium", "High"]
+REUSize = Literal["128 KB", "256 KB", "512 KB", "1 MB", "2 MB", "4 MB", "8 MB", "16 MB"]
+CartridgePreference = Literal[
+    "Auto",
+    "None",
+    "Internal",
+    "External",
+    "EasyFlash",
+    "Action Replay",
+    "Retro Replay",
+    "Super Snapshot",
+    "Final Cartridge III",
+]
 
 VALID_CPU_SPEEDS = {1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 20, 24, 32, 40, 48}
+_REU_SIZE_ALIASES: Dict[str, REUSize] = {
+    "128": "128 KB", "128k": "128 KB", "128kb": "128 KB",
+    "256": "256 KB", "256k": "256 KB", "256kb": "256 KB",
+    "512": "512 KB", "512k": "512 KB", "512kb": "512 KB",
+    "1m": "1 MB", "1mb": "1 MB",
+    "2m": "2 MB", "2mb": "2 MB",
+    "4m": "4 MB", "4mb": "4 MB",
+    "8m": "8 MB", "8mb": "8 MB",
+    "16m": "16 MB", "16mb": "16 MB",
+}
 
 VALID_SID_ADDRESSES = {
     "Unmapped",
@@ -91,7 +113,29 @@ class TitleConfig(BaseModel):
     turbo_control: TurboControlMode = "Off"
     badline_timing: bool = True
 
+    reu_enabled: bool = False
+    reu_size: REUSize = "512 KB"
+    reu_preload: bool = False
+    cartridge_preference: CartridgePreference = "Auto"
+    dma_load_mimics_id: Optional[int] = None
+
     extra_sections: Dict[str, Dict[str, Union[str, int]]] = Field(default_factory=dict)
+
+    @field_validator("reu_size", mode="before")
+    @classmethod
+    def _normalize_reu_size(cls, v: Any) -> str:
+        if isinstance(v, str):
+            compact = v.strip().lower().replace(" ", "")
+            if compact in _REU_SIZE_ALIASES:
+                return _REU_SIZE_ALIASES[compact]
+        return v
+
+    @field_validator("dma_load_mimics_id")
+    @classmethod
+    def _check_dma_id(cls, v: Optional[int]) -> Optional[int]:
+        if v is not None and not (8 <= v <= 15):
+            raise ValueError(f"dma_load_mimics_id={v} must be between 8 and 15")
+        return v
 
     @field_validator("sid_address", "second_sid_address")
     @classmethod
@@ -145,8 +189,19 @@ class TitleConfig(BaseModel):
             "Badline Timing": "Enabled" if self.badline_timing else "Disabled",
         }
 
+        cart_sec: Dict[str, Union[str, int]] = {
+            "Cartridge Preference": self.cartridge_preference,
+            "RAM Expansion Unit": "Enabled" if self.reu_enabled else "Disabled",
+            "REU Size": self.reu_size,
+        }
+        if self.reu_preload:
+            cart_sec["REU Preload"] = "Enabled"
+        if self.dma_load_mimics_id is not None:
+            cart_sec["DMA Load Mimics ID"] = str(self.dma_load_mimics_id)
+
         sections: Dict[str, Dict[str, Union[str, int]]] = {
             "U64 Specific Settings": u64_sec,
+            "C64 and Cartridge Settings": cart_sec,
             "UltiSID Configuration": ultisid_sec,
             "SID Addressing": sid_addr_sec,
         }
@@ -164,14 +219,15 @@ class TitleConfig(BaseModel):
         """Render as a Commodore 64 Ultimate Firmware 1.2.1 per-title `.cfg` INI file."""
         lines = [
             "# Commodore 64 Ultimate Firmware 1.2.1 Per-Title Configuration",
-            "# Generated automatically by C64 Studio",
+            "# Generated automatically by C64U Studio",
         ]
         if self.title:
             lines.append(f"# Title: {self.title}")
+        reu_desc = f"REU {self.reu_size}" if self.reu_enabled else "REU Off"
         lines.append(
             f"# Profile: {self.video_standard}, SID {self.sid_model} ({self.sid_address}), "
             f"Joystick Port {self.joystick_port} ({self.resolved_joystick_swapper()}), "
-            f"{self.cpu_speed_mhz} MHz"
+            f"{self.cpu_speed_mhz} MHz (Turbo: {self.turbo_control}), {reu_desc}, Cart: {self.cartridge_preference}"
         )
         lines.append("")
 
@@ -253,7 +309,10 @@ def _extract_source_directives(source_text: str) -> Dict[str, Any]:
     if has_dc01 and not has_dc00:
         overrides.setdefault("joystick_port", 1)
 
-    # Explicit `@c64u sid=8580 joystick=port2 swapper=Normal speed=1 dual_sid=$D420`
+    if "$DF00" in upper or "0XDF00" in upper:
+        overrides.setdefault("reu_enabled", True)
+
+    # Explicit `@c64u sid=8580 joystick=port2 swapper=Normal speed=1 dual_sid=$D420 reu=512kb cart=EasyFlash`
     for m in _DIRECTIVE_RE.finditer(source_text):
         tokens = m.group(1).strip().split()
         for tok in tokens:
@@ -285,6 +344,30 @@ def _extract_source_directives(source_text: str) -> Dict[str, Any]:
                     overrides["cpu_speed_mhz"] = int(v.lower().rstrip("mhz"))
                 except ValueError:
                     pass
+            elif k in ("turbo", "turbo_control"):
+                tv = v.replace("_", " ").strip()
+                for cand in ("Off", "Manual", "U64 Turbo Registers", "TurboEnable Bit"):
+                    if tv.lower() == cand.lower():
+                        overrides["turbo_control"] = cand
+                        break
+            elif k in ("reu", "reu_enabled", "reu_size"):
+                rv = v.strip().lower()
+                if rv in ("off", "false", "0", "no", "disabled"):
+                    overrides["reu_enabled"] = False
+                elif rv in ("on", "true", "1", "yes", "enabled"):
+                    overrides["reu_enabled"] = True
+                elif rv.replace(" ", "") in _REU_SIZE_ALIASES:
+                    overrides["reu_enabled"] = True
+                    overrides["reu_size"] = _REU_SIZE_ALIASES[rv.replace(" ", "")]
+            elif k in ("cart", "cartridge", "cartridge_preference"):
+                cv = v.replace("_", " ").strip()
+                for cand in (
+                    "Auto", "None", "Internal", "External", "EasyFlash",
+                    "Action Replay", "Retro Replay", "Super Snapshot", "Final Cartridge III",
+                ):
+                    if cv.lower() == cand.lower():
+                        overrides["cartridge_preference"] = cand
+                        break
     return overrides
 
 
@@ -380,10 +463,12 @@ def write_title_config(
 
 
 __all__ = [
+    "CartridgePreference",
     "DigiLevel",
     "FilterResonance",
     "JoystickPort",
     "JoystickSwapperMode",
+    "REUSize",
     "SidModel",
     "TitleConfig",
     "TurboControlMode",

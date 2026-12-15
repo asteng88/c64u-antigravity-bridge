@@ -78,7 +78,7 @@ def test_c64_splash_screen_fade_and_immediate_ide(shared_root):
 
     # Splash overlay appears with expected Station 88 Retro branding and fades in then out
     assert app._splash_win is not None and app._splash_win.winfo_exists()
-    assert app._splash_title_lbl.cget("text") == "C64 STUDIO"
+    assert app._splash_title_lbl.cget("text") == "C64U STUDIO"
     assert app._splash_subtitle_lbl.cget("text") == "BY STATION88 RETRO"
     assert app._splash_phase == "fade_in"
     assert app._splash_alpha == 0.0
@@ -677,11 +677,13 @@ def test_hub_launcher_and_sprite_studio_integration(tk_app, monkeypatch):
     assert "btn-sprite-studio" in app.menu_buttons
     assert "btn-validation-rep" in app.menu_buttons
 
-    opened = []
-    monkeypatch.setattr("c64u_bridge.tui.webbrowser.open", lambda url, *_: opened.append(url))
+    from c64u_bridge.sprite_studio_window import SpriteStudioWindow
+
     app.action_open_sprite_studio()
-    assert len(opened) == 1
-    assert "sprite_studio.html" in opened[0]
+    app.root.update_idletasks()
+    assert isinstance(app._sprite_studio_window, SpriteStudioWindow)
+    assert app._sprite_studio_window.win is not None and app._sprite_studio_window.win.winfo_exists()
+    app._sprite_studio_window.close()
 
     with patch("c64u_bridge.c64_studio.main") as mock_studio_main:
         cli.main([])
@@ -706,7 +708,7 @@ def test_c64_studio_rename_and_multi_language_ide_modes(tk_app, tmp_path, monkey
 
     app = tk_app
     app.set_ai_provider("agy", detect=False, persist=False)
-    assert "C64 STUDIO" in app.root.title()
+    assert "C64U STUDIO" in app.root.title()
     assert set(app.lang_buttons.keys()) == {"asm", "c", "py"}
 
     # 1. Switch to C / Oscar64 mode and generate C template
@@ -740,7 +742,7 @@ def test_c64_studio_rename_and_multi_language_ide_modes(tk_app, tmp_path, monkey
     app.action_new_py_template()
     app.root.update_idletasks()
     assert app.file_mode == "py"
-    assert "C64 STUDIO" in app.py_text.get("1.0", "end-1c")
+    assert "C64U STUDIO" in app.py_text.get("1.0", "end-1c")
     assert "sta $d020" in app.asm_text.get("1.0", "end-1c").lower()
 
 
@@ -1554,8 +1556,7 @@ def test_game_generation_menu_and_modal(tk_app, tmp_path, monkeypatch):
     assert "btn-gd-ai-gen" in app.menu_buttons
     assert "btn-gd-ai-gen" in app.menu_columns["gamedev"]
 
-    opened_urls: list[str] = []
-    monkeypatch.setattr("c64u_bridge.tui.webbrowser.open", lambda url, *_: opened_urls.append(url))
+    from c64u_bridge.sprite_studio_window import SpriteStudioWindow
 
     app.action_open_game_generator_dialog("sprites")
     app.root.update_idletasks()
@@ -1564,7 +1565,10 @@ def test_game_generation_menu_and_modal(tk_app, tmp_path, monkeypatch):
     assert modal.dlg is not None and modal.dlg.winfo_exists()
 
     modal.sprite_studio_btn.invoke()
-    assert len(opened_urls) == 1 and "sprite_studio.html" in opened_urls[0]
+    app.root.update_idletasks()
+    assert isinstance(app._sprite_studio_window, SpriteStudioWindow)
+    assert app._sprite_studio_window.win is not None and app._sprite_studio_window.win.winfo_exists()
+    app._sprite_studio_window.close()
 
     # Re-open generator modal, select playable arcade game preset in Python format, and generate into IDE
     app.action_open_game_generator_dialog("sprites")
@@ -1605,8 +1609,11 @@ def test_game_generation_menu_and_modal(tk_app, tmp_path, monkeypatch):
 
 
 def test_c64_studio_bat_launcher_is_portable_crlf():
-    """Ensure C64-Studio.bat uses pure ASCII + CRLF for cmd.exe and sets PYTHONPATH=%~dp0src."""
-    bat = Path(__file__).resolve().parent.parent / "C64-Studio.bat"
+    """Ensure C64U-Studio.bat uses pure ASCII + CRLF for cmd.exe and sets PYTHONPATH=%~dp0src."""
+    repo = Path(__file__).resolve().parent.parent
+    bat = repo / "C64U-Studio.bat"
+    if not bat.is_file():
+        bat = repo / "C64-Studio.bat"
     assert bat.is_file()
     raw = bat.read_bytes()
     assert raw.isascii(), "Windows .bat files with if-blocks must stay pure ASCII so cmd.exe byte offsets match"
@@ -1705,7 +1712,7 @@ def test_build_options_tap_hypertap_and_d64(tk_app, tmp_path):
     assert app.build_format_var.get() == "prg"
     assert app.btn_build_format.cget("text") == "OUT: .PRG"
 
-    # Right-click / cycle_build_format cycles cleanly across all 6 targets
+    # Right-click / cycle_build_format cycles cleanly across all 7 targets
     assert app.cycle_build_format() == "tap"
     assert app.btn_build_format.cget("text") == "OUT: .TAP"
     assert app.cycle_build_format() == "hypertap"
@@ -1714,6 +1721,8 @@ def test_build_options_tap_hypertap_and_d64(tk_app, tmp_path):
     assert app.btn_build_format.cget("text") == "OUT: .D64"
     assert app.cycle_build_format() == "crt"
     assert app.btn_build_format.cget("text") == "OUT: .CRT"
+    assert app.cycle_build_format() == "crt_64k"
+    assert app.btn_build_format.cget("text") == "OUT: .CRT 64K"
     assert app.cycle_build_format() == "all"
     assert app.btn_build_format.cget("text") == "OUT: ALL"
     assert app.cycle_build_format() == "prg"
@@ -1763,6 +1772,16 @@ def test_build_options_tap_hypertap_and_d64(tk_app, tmp_path):
     crt_img = tmp_path / "orbit.crt"
     cfg_file = tmp_path / "orbit.cfg"
     assert crt_img.is_file()
+
+    # Build stock 64 KB EasyFlash .crt via action_build_with_format("crt_64k")
+    app.action_build_with_format("crt_64k")
+    assert crt_img.stat().st_size == 64 + 8 * (16 + 8192)  # 64B header + 8 x 8KB CHIP packets
+
+    # Sync C64U v1.2+ Machine Code Monitor .mon script from Studio
+    mon_res = app.action_sync_monitor_session(breakpoints=["$0810"])
+    assert mon_res is not None and mon_res.ok
+    assert mon_res.mon_path is not None and mon_res.mon_path.is_file()
+    assert "bk 0810" in mon_res.mon_path.read_text(encoding="utf-8")
     assert crt_img.read_bytes()[:16] == b"C64 CARTRIDGE   "
     assert app.last_crt_path == crt_img
     assert cfg_file.is_file()
@@ -2064,22 +2083,36 @@ def test_agy_cli_model_effort_persistence_and_live_file_follow(shared_root, tmp_
     assert hasattr(modal, "model_menu") and hasattr(modal, "effort_menu")
 
     app1.agy_model_var.set("gemini-4-hydrogen-medium")
-    app1.agy_effort_var.set("xhigh")
+    shared_root.update_idletasks()
+    # Effort automatically matches the model's built-in effort tier ('medium')
+    assert app1.agy_effort_var.get() == "medium"
+
+    # Switching to a High model automatically switches effort to 'high' (never mismatched!)
+    app1.agy_model_var.set("claude-opus-5-5-high")
+    shared_root.update_idletasks()
+    assert app1.agy_effort_var.get() == "high"
+    # Attempting to set 'medium' on a High-only model snaps back to 'high'
+    app1.agy_effort_var.set("medium")
+    shared_root.update_idletasks()
+    assert app1.agy_effort_var.get() == "high"
+
+    # Switching back to Default CLI Model allows any custom effort (e.g. 'xhigh'), then test persistence
+    app1.agy_model_var.set("gemini-4-hydrogen-medium")
     shared_root.update_idletasks()
     modal.dlg.destroy()
 
     assert settings_file.is_file()
     saved_txt = settings_file.read_text(encoding="utf-8")
     assert "gemini-4-hydrogen-medium" in saved_txt
-    assert "xhigh" in saved_txt
+    assert "medium" in saved_txt
 
-    # 2. Restart IDE -> saved model & effort are automatically restored and passed to CLI calls!
+    # 2. Restart IDE -> saved model & matching effort are automatically restored and passed to CLI calls!
     for child in list(shared_root.winfo_children()):
         child.destroy()
     app2 = C64StudioApp(root=shared_root, skip_boot=True, start_maximized=False)
     shared_root.update_idletasks()
     assert app2.agy_model_var.get() == "gemini-4-hydrogen-medium"
-    assert app2.agy_effort_var.get() == "xhigh"
+    assert app2.agy_effort_var.get() == "medium"
 
     # 3. When CLI edits a file on disk (even while user is on 5:AGY AI tab), IDE opens & shows the file + edited line!
     target_asm = tmp_path / "scroller.asm"
@@ -2119,7 +2152,7 @@ def test_agy_cli_model_effort_persistence_and_live_file_follow(shared_root, tmp_
 
     assert len(captured_calls) == 1
     assert captured_calls[0]["model"] == "gemini-4-hydrogen-medium"
-    assert captured_calls[0]["effort"] == "xhigh"
+    assert captured_calls[0]["effort"] == "medium"
     assert app2.loaded_file == target_asm.resolve()
     assert app2._active_tab == "tab-asm"
     assert "CLI light blue" in app2.asm_text.get("1.0", "end-1c")

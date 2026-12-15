@@ -69,6 +69,315 @@ main_loop:
     jmp main_loop
 """
 
+MADE_FOR_U_ASM_TEMPLATE = """// ============================================================================
+// MADE FOR U(LTIMATE) — COMMODORE 64 ULTIMATE ENHANCED GAME TEMPLATE
+// ============================================================================
+// Detects C64 Ultimate hardware enhancements at runtime while staying 100%
+// playable on a stock 1 MHz Commodore 64 (no REU required):
+//   * REU Detection   : Probes 1750-style REU registers ($DF00-$DF0A) with a
+//                       safe 2-byte stash/fetch roundtrip; falls back cleanly
+//                       when no REU is present.
+//   * Turbo Detection : Measures 6510 iterations across 8 VIC-II raster lines
+//                       ($D012) to detect 1 MHz vs C64U Turbo mode while
+//                       locking gameplay pacing to 50/60 Hz raster sync.
+//
+// @c64u video=PAL sid=6581 joystick=port2 speed=1 turbo=U64_Turbo_Registers reu=512kb cart=Auto
+// ============================================================================
+
+BasicUpstart2(start)
+
+.const VIC_CTRL1        = $D011
+.const VIC_RASTER       = $D012
+.const VIC_BORDER       = $D020
+.const VIC_BG0          = $D021
+.const SCREEN_RAM       = $0400
+.const COLOR_RAM        = $D800
+
+// 1750 / C64 Ultimate REU registers ($DF00-$DF0A)
+.const REU_STATUS       = $DF00
+.const REU_COMMAND      = $DF01
+.const REU_C64_LO       = $DF02
+.const REU_C64_HI       = $DF03
+.const REU_ADDR_LO      = $DF04
+.const REU_ADDR_MID     = $DF05
+.const REU_ADDR_HI      = $DF06
+.const REU_LEN_LO       = $DF07
+.const REU_LEN_HI       = $DF08
+.const REU_CTRL         = $DF0A
+
+* = $0810 "Made For Ultimate Boot"
+
+start:
+    sei
+    lda #$00
+    sta VIC_BORDER
+    lda #$06
+    sta VIC_BG0
+    jsr clear_screen
+
+    // 1. Runtime hardware feature detection (safe on stock 1 MHz C64)
+    jsr detect_reu
+    jsr detect_turbo
+
+    // 2. Display Made For U(ltimate) status banner
+    jsr draw_status_banner
+    cli
+
+main_loop:
+    // Lock game frame pacing to VIC-II raster line 250 (identical speed at 1 MHz & Turbo)
+    lda #$FA
+!wait_raster:
+    cmp VIC_RASTER
+    bne !wait_raster-
+
+    // Optional visual detail only when C64U Turbo is detected
+    lda turbo_detected
+    beq !stock_1mhz+
+    inc frame_counter
+    jmp !after_fx+
+!stock_1mhz:
+    inc frame_counter
+!after_fx:
+    // Subtle alive heartbeat in bottom-right screen cell
+    lda frame_counter
+    lsr
+    lsr
+    and #$0F
+    clc
+    adc #$01
+    sta COLOR_RAM + 999
+    lda #$51            // Filled circle screen code
+    sta SCREEN_RAM + 999
+
+    // Wait for raster to leave line 250 so we never double-step in Turbo mode
+    lda #$FA
+!leave_raster:
+    cmp VIC_RASTER
+    beq !leave_raster-
+    jmp main_loop
+
+// ----------------------------------------------------------------------------
+// detect_reu: Safely probes $DF00-$DF0A without hanging when no REU is present
+// Sets reu_present = 1 if a working REU responds, else 0.
+// ----------------------------------------------------------------------------
+detect_reu:
+    lda #$00
+    sta reu_present
+
+    // Quick register latch test on $DF02/$DF03
+    lda #$5A
+    sta REU_C64_LO
+    lda #$A5
+    sta REU_C64_HI
+    lda REU_C64_LO
+    cmp #$5A
+    bne !no_reu+
+    lda REU_C64_HI
+    cmp #$A5
+    bne !no_reu+
+
+    // Stash 2-byte signature from reu_probe_src -> REU $000000 (immediate DMA)
+    lda #<reu_probe_src
+    sta REU_C64_LO
+    lda #>reu_probe_src
+    sta REU_C64_HI
+    lda #$00
+    sta REU_ADDR_LO
+    sta REU_ADDR_MID
+    sta REU_ADDR_HI
+    lda #$02
+    sta REU_LEN_LO
+    lda #$00
+    sta REU_LEN_HI
+    sta REU_CTRL
+    lda #$90            // Execute immediately, C64 -> REU
+    sta REU_COMMAND
+
+    // Clear receive buffer and fetch back from REU $000000 -> reu_probe_dst
+    lda #$00
+    sta reu_probe_dst
+    sta reu_probe_dst + 1
+    lda #<reu_probe_dst
+    sta REU_C64_LO
+    lda #>reu_probe_dst
+    sta REU_C64_HI
+    lda #$00
+    sta REU_ADDR_LO
+    sta REU_ADDR_MID
+    sta REU_ADDR_HI
+    lda #$02
+    sta REU_LEN_LO
+    lda #$00
+    sta REU_LEN_HI
+    lda #$91            // Execute immediately, REU -> C64
+    sta REU_COMMAND
+
+    lda reu_probe_dst
+    cmp #$4D            // 'M'
+    bne !no_reu+
+    lda reu_probe_dst + 1
+    cmp #$55            // 'U'
+    bne !no_reu+
+    lda #$01
+    sta reu_present
+!no_reu:
+    rts
+
+// ----------------------------------------------------------------------------
+// detect_turbo: Counts loop iterations across 8 raster lines ($60 -> $68).
+// At stock 1 MHz (~63 cycles/line), ~32-45 iterations complete; >80 = Turbo!
+// ----------------------------------------------------------------------------
+detect_turbo:
+    lda #$00
+    sta turbo_detected
+    sta turbo_count_lo
+    sta turbo_count_hi
+
+    // Wait for raster line $60 (safe mid-screen, no $D011 bit 7 ambiguity)
+    lda #$60
+!sync_start:
+    cmp VIC_RASTER
+    bne !sync_start-
+
+!count_loop:
+    inc turbo_count_lo
+    bne !no_hi+
+    inc turbo_count_hi
+!no_hi:
+    lda VIC_RASTER
+    cmp #$68
+    bcc !count_loop-
+
+    lda turbo_count_hi
+    bne !is_turbo+
+    lda turbo_count_lo
+    cmp #$50            // > 80 iterations across 8 lines => > 1 MHz Turbo
+    bcc !is_1mhz+
+!is_turbo:
+    lda #$01
+    sta turbo_detected
+!is_1mhz:
+    rts
+
+clear_screen:
+    ldx #$00
+    lda #$20
+!clr:
+    sta SCREEN_RAM,x
+    sta SCREEN_RAM + $100,x
+    sta SCREEN_RAM + $200,x
+    sta SCREEN_RAM + $2E8,x
+    lda #$0E
+    sta COLOR_RAM,x
+    sta COLOR_RAM + $100,x
+    sta COLOR_RAM + $200,x
+    sta COLOR_RAM + $2E8,x
+    lda #$20
+    inx
+    bne !clr-
+    rts
+
+draw_status_banner:
+    ldx #$00
+!hdr:
+    lda txt_header,x
+    beq !draw_reu+
+    sta SCREEN_RAM + 42,x
+    lda #$01
+    sta COLOR_RAM + 42,x
+    inx
+    bne !hdr-
+
+!draw_reu:
+    ldx #$00
+    lda reu_present
+    bne !reu_yes+
+!reu_no:
+    lda txt_reu_none,x
+    beq !draw_turbo+
+    sta SCREEN_RAM + 122,x
+    lda #$07
+    sta COLOR_RAM + 122,x
+    inx
+    bne !reu_no-
+!reu_yes:
+    lda txt_reu_ok,x
+    beq !draw_turbo+
+    sta SCREEN_RAM + 122,x
+    lda #$05
+    sta COLOR_RAM + 122,x
+    inx
+    bne !reu_yes-
+
+!draw_turbo:
+    ldx #$00
+    lda turbo_detected
+    bne !turbo_yes+
+!turbo_no:
+    lda txt_cpu_1mhz,x
+    beq !done+
+    sta SCREEN_RAM + 162,x
+    lda #$03
+    sta COLOR_RAM + 162,x
+    inx
+    bne !turbo_no-
+!turbo_yes:
+    lda txt_cpu_turbo,x
+    beq !done+
+    sta SCREEN_RAM + 162,x
+    lda #$0D
+    sta COLOR_RAM + 162,x
+    inx
+    bne !turbo_yes-
+!done:
+    rts
+
+// --- Runtime State & Strings ---
+reu_present:    .byte $00
+turbo_detected: .byte $00
+turbo_count_lo: .byte $00
+turbo_count_hi: .byte $00
+frame_counter:  .byte $00
+reu_probe_src:  .byte $4D, $55
+reu_probe_dst:  .byte $00, $00
+
+.encoding "screencode_upper"
+txt_header:    .text "MADE FOR U(LTIMATE) - C64U STUDIO"
+               .byte $00
+txt_reu_ok:    .text "REU: DETECTED (C64U ENHANCED MODE)"
+               .byte $00
+txt_reu_none:  .text "REU: NOT PRESENT (STOCK 64K MODE) "
+               .byte $00
+txt_cpu_turbo: .text "CPU: C64U TURBO DETECTED (LOCKED) "
+               .byte $00
+txt_cpu_1mhz:  .text "CPU: STOCK 1 MHZ COMPATIBLE MODE  "
+               .byte $00
+"""
+
+_MADE_FOR_U_MANIFEST = '''"""
+{title} — Made For U(ltimate) build manifest (load in C64U Studio and press F7).
+
+Targets Commodore 64 Ultimate enhancements (REU + optional Turbo registers)
+while validating 1 MHz stock compatibility via `CHECK_1MHZ = True`.
+"""
+TITLE = "{title}"
+CHECK_1MHZ = True
+TITLE_CONFIG = {{
+    "video_standard": "PAL",
+    "sid_model": "6581",
+    "joystick_port": 2,
+    "cpu_speed_mhz": 1,
+    "turbo_control": "U64 Turbo Registers",
+    "badline_timing": True,
+    "reu_enabled": True,
+    "reu_size": "512 KB",
+    "cartridge_preference": "Auto",
+}}
+STEPS = [
+    ("asm", "{stem}.asm"),
+]
+'''
+
 _SPRITES = '''"""
 {title} sprite bank - build with F7: writes sprites.asm for the game to #import.
 
@@ -409,6 +718,27 @@ def create_game(name: str, games_dir: Path) -> Path:
     (folder / f"{stem}.asm").write_text(NEW_ASM_TEMPLATE, encoding="utf-8")
     manifest = folder / "build.py"
     manifest.write_text(_manifest_text(_title(name), [("asm", f"{stem}.asm")]), encoding="utf-8")
+    return manifest
+
+
+def create_made_for_u_game(name: str, games_dir: Path) -> Path:
+    """
+    Start a Made For U(ltimate) game project with runtime REU & Turbo detection,
+    a per-title `TITLE_CONFIG`, and `CHECK_1MHZ = True` 1 MHz compatibility validation.
+    """
+    stem = re.sub(r"[^a-z0-9_]+", "_", name.strip().lower()).strip("_")
+    if not stem:
+        raise ValueError("the game needs a name with letters or digits in it")
+    folder = games_dir / stem
+    if folder.exists():
+        raise FileExistsError(f"{folder} already exists")
+    folder.mkdir(parents=True)
+    (folder / f"{stem}.asm").write_text(MADE_FOR_U_ASM_TEMPLATE, encoding="utf-8")
+    manifest = folder / "build.py"
+    manifest.write_text(
+        _MADE_FOR_U_MANIFEST.format(title=_title(name), stem=stem),
+        encoding="utf-8",
+    )
     return manifest
 
 

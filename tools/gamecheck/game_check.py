@@ -77,6 +77,13 @@ class Checked(C64):
         self.screen_writes = 0
         self.prev_writes = 0
         self.prev_state = None
+        # 1 MHz / Made For U(ltimate) compatibility tracking
+        self.check_1mhz = False
+        self.reu_polls_frame = 0
+        self.reu_poll_frames = 0
+        self.io_or_mem_writes_frame = 0
+        self.frozen_frames = 0
+        self.raster_sync_reads = 0
 
     # ---- interrupt context
     def irq(self):
@@ -96,8 +103,17 @@ class Checked(C64):
         if op == 0x40 and self.irq_depth:       # RTI
             self.irq_depth -= 1
 
-    # ---- writes
+    # ---- reads & writes
+    def io_read(self, a):
+        if self.check_1mhz:
+            if a == 0xDF00 and self.reu is None:
+                self.reu_polls_frame += 1
+            elif 0xD000 <= a < 0xD400 and (a & 0x3F) == 0x12:
+                self.raster_sync_reads += 1
+        return super().io_read(a)
+
     def io_write(self, a, v):
+        self.io_or_mem_writes_frame += 1
         r = a & 0x3F
         if 0xD000 <= a < 0xD400 and r == 0x11:
             bmm = (v >> 5) & 1
@@ -116,6 +132,7 @@ class Checked(C64):
 
     def wr(self, a, v):
         a &= 0xFFFF
+        self.io_or_mem_writes_frame += 1
         base = self.bank() + (self.vic[0x18] >> 4) * 0x400
         if base <= a < base + 1000:
             self.screen_writes += 1
@@ -165,11 +182,38 @@ class Checked(C64):
                             "coarse-shifted screen")
         self.prev_writes = self.screen_writes
         self.screen_writes = 0
+        if self.check_1mhz:
+            if self.reu_polls_frame >= 50:
+                self.reu_poll_frames += 1
+                if self.reu_poll_frames >= 10:
+                    self.report(
+                        "1MHZ / NO-REU HANG",
+                        f"program polled $DF00 (REU status) {self.reu_polls_frame} times/frame for "
+                        f"{self.reu_poll_frames} frames with no REU present: detect REU safely and fall back to 64K RAM",
+                    )
+            else:
+                self.reu_poll_frames = 0
+            self.reu_polls_frame = 0
+
+            if self.io_or_mem_writes_frame == 0 and self.raster_sync_reads == 0:
+                self.frozen_frames += 1
+                if self.frozen_frames >= 180:
+                    self.report(
+                        "1MHZ STALL",
+                        f"CPU made zero RAM/I/O writes and no raster sync for {self.frozen_frames} frames "
+                        f"at 1 MHz (PC=${self.pc:04X}): verify 1 MHz timing budget and fallback path",
+                    )
+            else:
+                self.frozen_frames = 0
+            self.io_or_mem_writes_frame = 0
+            self.raster_sync_reads = 0
         return cur
 
 
-def run(prg, frames, events):
+def run(prg, frames, events, *, check_1mhz=False):
     m = Checked()
+    m.check_1mhz = bool(check_1mhz)
+    m.reu = None  # Strict stock 1 MHz C64 (no REU)
     start = load_prg(m, prg.read_bytes())
     m.pc, m.sp, m.i = start, 0xF6, 0
     m.mem[0x314], m.mem[0x315] = 0x31, 0xEA
@@ -199,13 +243,30 @@ def main():
     ap.add_argument("prg", type=pathlib.Path)
     ap.add_argument("--frames", type=int, default=1500)
     ap.add_argument("--input", type=pathlib.Path, help="JSON input script (as for c64sim)")
+    ap.add_argument(
+        "--check-1mhz",
+        action="store_true",
+        help="validate Made For U(ltimate) stock 1 MHz + no-REU fallback compatibility",
+    )
     args = ap.parse_args()
     prg = args.prg.resolve()
     events = json.loads(args.input.read_text()) if args.input else default_script(args.frames)
-    findings = run(prg, args.frames, events)
+    findings = run(prg, args.frames, events, check_1mhz=args.check_1mhz)
     out = prg.with_name(f"{prg.stem}_check.txt")
-    lines = [f"Game check: {prg.name}, {args.frames} frames"]
-    lines += findings or ["no problems found"]
+    mode_tag = " [1 MHz Stock Compatibility Mode]" if args.check_1mhz else ""
+    lines = [f"Game check: {prg.name}, {args.frames} frames{mode_tag}"]
+    if findings:
+        lines += findings
+    else:
+        lines.append("1 MHz stock compatibility: PASS (no problems found)" if args.check_1mhz else "no problems found")
+    try:
+        raw = prg.read_bytes()
+        load_addr = (raw[0] | (raw[1] << 8)) if len(raw) >= 2 else 0x0801
+        lines.append(
+            f"C64U 1.2.1 Monitor Hint: break into built-in monitor -> `d {load_addr:04X}` / `m 0400 04FF`"
+        )
+    except OSError:
+        pass
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     for line in lines:
         print(line)

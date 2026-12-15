@@ -214,6 +214,8 @@ def _package_extra_media(
     make_hypertap: bool,
     make_d64: bool,
     make_crt: bool = False,
+    make_crt_64k: bool = False,
+    cartridge_spec: Optional[Dict[str, object]] = None,
     write_cfg: bool = True,
     manifest_path: Optional[pathlib.Path] = None,
     source_path: Optional[pathlib.Path] = None,
@@ -287,11 +289,51 @@ def _package_extra_media(
         save_prg_to_d64(prg, d64_path=out_d64, disk_name=prg.stem.upper()[:16])
         print(f"wrote {_rel_display(out_d64, here)}: {out_d64.stat().st_size} bytes")
 
-    if make_crt:
+    if make_crt or make_crt_64k or cartridge_spec:
         from c64u_bridge.crt import save_prg_to_crt
 
-        out_crt = prg.with_suffix(".crt")
-        save_prg_to_crt(prg, crt_path=out_crt, title=prg.stem.upper()[:32])
+        spec = dict(cartridge_spec or {})
+        out_name = spec.get("output")
+        out_crt = (here / str(out_name)).resolve() if out_name else prg.with_suffix(".crt")
+        cart_title = str(spec.get("title") or prg.stem.upper())[:32]
+        stock_64k = bool(make_crt_64k or spec.get("stock_64k", False))
+        reserve_save = bool(spec.get("reserve_save_bank", False))
+        extra_bank_payloads: List[bytes] = []
+        for bank_entry in spec.get("banks", []) or []:
+            if isinstance(bank_entry, dict):
+                roml_rel = bank_entry.get("roml") or bank_entry.get("file")
+                romh_rel = bank_entry.get("romh")
+                lo = b""
+                hi = b""
+                if roml_rel:
+                    lp = (here / str(roml_rel)).resolve()
+                    if not lp.is_file():
+                        raise SystemExit(f"CARTRIDGE bank file not found: {lp}")
+                    lo = lp.read_bytes()
+                if romh_rel:
+                    hp = (here / str(romh_rel)).resolve()
+                    if not hp.is_file():
+                        raise SystemExit(f"CARTRIDGE bank file not found: {hp}")
+                    hi = hp.read_bytes()
+                if hi:
+                    lo_padded = lo[:0x2000].ljust(0x2000, b"\xff")
+                    extra_bank_payloads.append(lo_padded + hi[:0x2000])
+                else:
+                    extra_bank_payloads.append(lo)
+            else:
+                bp = (here / str(bank_entry)).resolve()
+                if not bp.is_file():
+                    raise SystemExit(f"CARTRIDGE bank file not found: {bp}")
+                extra_bank_payloads.append(bp.read_bytes())
+
+        save_prg_to_crt(
+            prg,
+            crt_path=out_crt,
+            title=cart_title,
+            extra_banks=extra_bank_payloads or None,
+            reserve_save_bank=reserve_save,
+            stock_64k=stock_64k,
+        )
         print(f"wrote {_rel_display(out_crt, here)}: {out_crt.stat().st_size} bytes")
 
     if package_release_zip:
@@ -439,6 +481,11 @@ def main() -> None:
     )
     ap.add_argument("--d64", action="store_true", help="also package a 35-track 1541 floppy disk image (<stem>.d64)")
     ap.add_argument("--crt", action="store_true", help="also wrap the PRG as an EasyFlash cartridge image (<stem>.crt)")
+    ap.add_argument(
+        "--crt-64k",
+        action="store_true",
+        help="master a stock 64 KB EasyFlash cartridge image (4 x 16 KB banks, e.g. Mappy C64)",
+    )
     ap.add_argument("--no-cfg", action="store_true", help="skip writing the C64 Ultimate 1.2.1 per-title .cfg file")
     ap.add_argument("--video", choices=["PAL", "NTSC", "PAL-60", "NTSC-50"], help="override video standard in the .cfg")
     ap.add_argument("--sid", choices=["6581", "8580"], help="override SID chip model in the generated per-title .cfg")
@@ -449,6 +496,11 @@ def main() -> None:
     ap.add_argument("--check", type=int, metavar="FRAMES",
                     help="after building, run tools/gamecheck on the PRG for this many frames (input script: "
                          "CHECK_INPUT in build.py, a JSON file path relative to it); exit 1 if it finds problems")
+    ap.add_argument(
+        "--check-1mhz",
+        action="store_true",
+        help="validate Made For U(ltimate) stock 1 MHz + no-REU fallback compatibility in tools/gamecheck",
+    )
     args = ap.parse_args()
     manifest = args.manifest.resolve()
     if not manifest.is_file():
@@ -516,6 +568,8 @@ def main() -> None:
         make_hypertap=args.hypertap,
         make_d64=args.d64,
         make_crt=args.crt,
+        make_crt_64k=args.crt_64k,
+        cartridge_spec=getattr(m, "CARTRIDGE", None),
         write_cfg=not args.no_cfg,
         manifest_path=manifest,
         source_path=main_src,
@@ -537,8 +591,11 @@ def main() -> None:
         shot = prg.with_name(f"{prg.stem}_f{args.shot - 1}.png")
         if ok and shot.is_file():
             print(f"wrote {_rel_display(shot, here)}")
-    if args.check:
-        cmd = [str(prg), "--frames", str(args.check)]
+    if args.check or args.check_1mhz or getattr(m, "CHECK_1MHZ", False):
+        check_frames = args.check if args.check else 300
+        cmd = [str(prg), "--frames", str(check_frames)]
+        if args.check_1mhz or getattr(m, "CHECK_1MHZ", False):
+            cmd.append("--check-1mhz")
         check_input = getattr(m, "CHECK_INPUT", None)
         if check_input:
             cmd += ["--input", str((here / check_input).resolve())]

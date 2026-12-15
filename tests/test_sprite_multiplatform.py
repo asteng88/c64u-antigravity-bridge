@@ -1,7 +1,6 @@
-import base64
 import io
 import json
-import urllib.request
+import tkinter as tk
 from PIL import Image, ImageDraw
 import pytest
 
@@ -23,7 +22,7 @@ from c64u_bridge.sprite_animator import (
     generate_motion_cycle,
     tween_keyframes,
 )
-from c64u_bridge.sprite_server import start_sprite_server_background
+from c64u_bridge.sprite_studio_window import SpriteStudioWindow
 
 
 # =============================================================================
@@ -238,87 +237,75 @@ def test_keyframe_tweening_and_motion_presets():
 
 
 # =============================================================================
-# 4. Local Studio HTTP Server API Endpoints
+# 4. Native Python Sprite Studio Window (Multi-Platform, Tidy-Up, Animate & Export)
 # =============================================================================
 
-def test_sprite_studio_http_server():
-    server, base_url = start_sprite_server_background(port=0)
-    try:
-        # 1. GET /api/specs
-        with urllib.request.urlopen(base_url + "api/specs", timeout=5) as resp:
-            specs = json.loads(resp.read().decode("utf-8"))
-        assert specs["ok"] is True
-        assert "c64" in specs["platforms"]
-        assert "zx_spectrum" in specs["platforms"]
-        assert "zx_next" in specs["platforms"]
-        assert "bbc_micro" in specs["platforms"]
+def test_native_python_sprite_studio_window_full_workflow(tmp_path):
+    """Verify native Python SpriteStudioWindow replaces HTML/JS with full upgraded workflow."""
+    from c64u_bridge.c64_studio import C64StudioApp
 
-        # 2. POST /api/import-image
-        img = Image.new("RGBA", (24, 21), (0, 0, 0, 255))
-        draw = ImageDraw.Draw(img)
-        draw.ellipse([4, 3, 20, 17], fill=(255, 255, 255, 255))
-        buf = io.BytesIO()
-        img.save(buf, format="PNG")
-        b64_img = base64.b64encode(buf.getvalue()).decode("ascii")
+    root = getattr(tk, "_default_root", None)
+    if root is None:
+        root = tk.Tk()
+    root.withdraw()
 
-        req_import = urllib.request.Request(
-            base_url + "api/import-image",
-            data=json.dumps({
-                "image_b64": b64_img,
-                "platform": "bbc_micro",
-                "mode": "mode2",
-                "width": 24,
-                "height": 21,
-            }).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req_import, timeout=5) as resp:
-            imp_data = json.loads(resp.read().decode("utf-8"))
-        assert imp_data["ok"] is True
-        assert imp_data["count"] == 1
-        frame_dict = imp_data["frames"][0]
+    app = C64StudioApp(root=root, skip_boot=True, start_maximized=False)
+    root.update_idletasks()
 
-        # 3. POST /api/generate-animation
-        req_anim = urllib.request.Request(
-            base_url + "api/generate-animation",
-            data=json.dumps({
-                "type": "preset",
-                "preset": "hover_bob",
-                "base_frame": frame_dict,
-                "num_frames": 4,
-            }).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req_anim, timeout=5) as resp:
-            anim_data = json.loads(resp.read().decode("utf-8"))
-        assert anim_data["ok"] is True
-        assert len(anim_data["frames"]) == 4
+    # Open native Python Sprite Studio from C64U Studio
+    app.action_open_sprite_studio()
+    root.update_idletasks()
+    studio = app._sprite_studio_window
+    assert isinstance(studio, SpriteStudioWindow)
+    assert studio.win is not None and studio.win.winfo_exists()
 
-        # 4. POST /api/export
-        req_exp = urllib.request.Request(
-            base_url + "api/export",
-            data=json.dumps({
-                "project": {
-                    "name": "test_bbc",
-                    "platform": "bbc_micro",
-                    "mode": "mode2",
-                    "width": 24,
-                    "height": 21,
-                    "fps": 8,
-                    "frames": anim_data["frames"],
-                },
-                "format": "bbc_beebasm",
-            }).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req_exp, timeout=5) as resp:
-            exp_data = json.loads(resp.read().decode("utf-8"))
-        assert exp_data["ok"] is True
-        assert "EQUB" in exp_data["code"]
-        assert len(exp_data["gif_b64"]) > 20
-        assert len(exp_data["png_sheet_b64"]) > 20
-    finally:
-        server.shutdown()
+    # 1. Drawing tools, transforms, and Undo/Redo
+    studio.action_clear_frame()
+    studio.current_frame.draw_rect(2, 2, 10, 10, 2, filled=True)
+    studio.push_undo_state()
+    studio.action_flip_h()
+    studio.action_rotate_90()
+    studio.undo()
+    assert studio.current_frame.width == 24
+
+    # 2. Switch platform to BBC Micro Mode 2 and import a PNG sprite image with AI de-fade tidy-up
+    studio._on_platform_change("bbc_micro")
+    assert studio.project.platform == "bbc_micro"
+    assert studio.project.mode == "mode2"
+
+    img = Image.new("RGBA", (24, 21), (0, 0, 0, 255))
+    draw = ImageDraw.Draw(img)
+    draw.ellipse([4, 3, 20, 17], fill=(255, 255, 0, 255))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    imported_count = studio.import_image_bytes(buf.getvalue(), source_label="test_ship.png")
+    assert imported_count == 1
+
+    # 3. Generate smooth motion cycle + insert keyframe tweens
+    studio.motion_preset_var.set("hover_bob")
+    studio.motion_frames_var.set("4")
+    studio.action_generate_motion_cycle()
+    assert len(studio.project.frames) == 4
+
+    studio.tween_count_var.set("2")
+    studio.action_tween_next_frame()
+    assert len(studio.project.frames) == 6
+
+    # 4. Export BeebASM, PNG sheet, Animated GIF & send directly into C64U Studio editor
+    code = studio.project.export_code("bbc_beebasm")
+    assert "EQUB" in code
+    assert len(studio.project.to_png_sheet_bytes(scale=2)) > 20
+    assert len(studio.project.to_animated_gif_bytes(scale=3)) > 20
+
+    studio._on_platform_change("c64")
+    studio.action_send_to_studio_editor()
+    root.update_idletasks()
+    assert "setup_hero_spr_colors:" in app.asm_text.get("1.0", "end-1c")
+
+    # 5. Verify legacy HTML/JS files are deleted
+    from pathlib import Path
+    pkg_dir = Path(__file__).resolve().parents[1] / "src" / "c64u_bridge"
+    assert not (pkg_dir / "web" / "sprite_studio.html").exists()
+    assert not (pkg_dir / "sprite_server.py").exists()
+
+    studio.close()

@@ -1,7 +1,7 @@
 @echo off
 REM ============================================================================
-REM C64 STUDIO // Commodore 64 Multi-Language IDE (6502 ASM / C / Python / SID)
-REM Integrated with Google Antigravity CLI (agy) and C64U Hardware DMA Bridge
+REM C64U STUDIO // Commodore 64 Ultimate Multi-Language IDE (ASM / C / Python / SID)
+REM Integrated with Google Antigravity CLI (agy) / Claude Code & C64U DMA/FTP Bridge
 REM ============================================================================
 setlocal
 cd /d "%~dp0"
@@ -24,7 +24,7 @@ if exist "%~dp0.venv\Scripts\python.exe" (
         start "" "%~dp0.venv\Scripts\python.exe" -m c64u_bridge %*
         exit /b 0
     )
-    echo [C64 Studio] Startup check failed in .venv - running with console diagnostics:
+    echo [C64U Studio] Startup check failed in .venv - running with console diagnostics:
     "%~dp0.venv\Scripts\python.exe" -m c64u_bridge %*
     if errorlevel 1 pause
     exit /b %ERRORLEVEL%
@@ -54,7 +54,7 @@ if not errorlevel 1 (
     exit /b %ERRORLEVEL%
 )
 
-echo [C64 Studio] ERROR: Python was not found in .venv or on PATH.
+echo [C64U Studio] ERROR: Python was not found in .venv or on PATH.
 echo Run setup.bat first to initialize the environment.
 pause
 exit /b 1

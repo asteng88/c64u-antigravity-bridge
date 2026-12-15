@@ -23,6 +23,7 @@ from .env import (
     find_default_oscar64_bin,
     load_env,
 )
+from .error_log import append_build_error
 
 # Ensure .env is loaded
 load_env()
@@ -136,6 +137,7 @@ class CrossCompiler:
         acme_bin: Optional[str] = None,
         cc65_bin: Optional[str] = None,
         oscar64_bin: Optional[str] = None,
+        log_errors: bool = True,
     ):
         detected_jar = find_default_kickass_jar()
         env_jar = os.getenv("KICKASS_JAR")
@@ -155,6 +157,7 @@ class CrossCompiler:
             or find_default_oscar64_bin()
             or "oscar64"
         )
+        self.log_errors = bool(log_errors)
 
     def _is_tool_available(self, tool_bin: str) -> bool:
         """Return True if tool_bin is an existing file path or discoverable on PATH."""
@@ -204,6 +207,7 @@ class CrossCompiler:
         extra_flags: Optional[List[str]] = None,
         write_cfg: bool = True,
         title_config: Optional[object] = None,
+        log_errors: Optional[bool] = None,
     ) -> CompilationResult:
         """
         Compile a source file into a C64 PRG (and write an Ultimate 3.15 per-title .cfg).
@@ -215,16 +219,30 @@ class CrossCompiler:
             extra_flags: Additional compiler flags.
             write_cfg: When True (default), writes a sibling `<stem>.cfg` per-title config.
             title_config: Optional `TitleConfig` override for the generated `.cfg`.
+            log_errors: Override whether failed builds append to `BUILD_ERRORS.md` (defaults to `self.log_errors`).
         """
+        should_log = self.log_errors if log_errors is None else bool(log_errors)
         src = Path(source_path).resolve()
         if not src.exists():
-            return CompilationResult(
+            result = CompilationResult(
                 success=False,
                 output_prg=None,
                 stdout="",
                 stderr="",
                 error_message=f"Source file not found: {src}",
             )
+            if should_log:
+                try:
+                    append_build_error(
+                        "CROSS-COMPILER SOURCE CHECK",
+                        result.error_message or "",
+                        language=src.suffix.lstrip(".").lower() or "asm",
+                        assembler=assembler,
+                        source_path=src,
+                    )
+                except Exception:
+                    pass
+            return result
 
         out = Path(output_prg).resolve() if output_prg else src.with_suffix(".prg")
         asm = self.detect_assembler(src) if assembler == "auto" else assembler.lower()
@@ -239,13 +257,39 @@ class CrossCompiler:
         elif asm in ["cc65", "cl65"]:
             result = self._compile_cc65(src, out, flags)
         else:
-            return CompilationResult(
+            result = CompilationResult(
                 success=False,
                 output_prg=None,
                 stdout="",
                 stderr="",
                 error_message=f"Unsupported assembler/compiler target: {asm}",
             )
+            if should_log:
+                try:
+                    append_build_error(
+                        "CROSS-COMPILER TARGET",
+                        result.error_message or "",
+                        language=src.suffix.lstrip(".").lower() or "asm",
+                        assembler=asm,
+                        source_path=src,
+                    )
+                except Exception:
+                    pass
+            return result
+
+        if not result.success and should_log:
+            try:
+                err_txt = result.error_message or result.stderr or result.stdout or "Unknown compilation failure."
+                lang = "c" if src.suffix.lower() in (".c", ".cpp", ".cc", ".cxx", ".h") else "asm"
+                append_build_error(
+                    f"{asm.upper()} COMPILE",
+                    err_txt,
+                    language=lang,
+                    assembler=asm,
+                    source_path=src,
+                )
+            except Exception:
+                pass
 
         if write_cfg and result.success and result.output_prg and result.output_prg.exists():
             try:

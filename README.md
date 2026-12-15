@@ -1,4 +1,4 @@
-# C64 Studio & C64U Antigravity Bridge
+# C64U Studio & C64U Antigravity Bridge
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python: 3.10+](https://img.shields.io/badge/Python-3.10%2B-brightgreen.svg)](https://www.python.org/)
@@ -6,17 +6,29 @@
 [![Antigravity CLI](https://img.shields.io/badge/Antigravity_CLI-Integrated-cyan.svg)](https://antigravity.google/)
 [![Hardware: Commodore 64 Ultimate](https://img.shields.io/badge/Hardware-C64U%20%2F%20Ultimate%2064-red.svg)](https://1541u-documentation.readthedocs.io/)
 
-An authentic **Commodore 64 Lookalike Multi-Language IDE (`C64 Studio`)**, complete 8-bit **Game Development Suite**, and **MCP Hardware Bridge** connecting **[Google Antigravity](https://antigravity.google/docs/mcp)** (`agy` CLI & AI agents) directly to physical **Commodore 64 Ultimate (C64U)** and **Ultimate 64** hardware over DMA.
+An authentic **Commodore 64 Ultimate Multi-Language IDE (`C64U Studio`)**, complete 8-bit **Game Development Suite**, and **MCP Hardware Bridge** connecting **[Google Antigravity](https://antigravity.google/docs/mcp)** (`agy` CLI) and **Claude Code** (`claude` CLI) directly to physical **Commodore 64 Ultimate (C64U)** and **Ultimate 64** hardware over DMA and FTP.
 
-> **Code in 6502 Assembly, C (Oscar64), or Python — or prompt Google Antigravity CLI directly inside a Commodore 64 CRT screen — and deploy via sub-second DMA to real C64 silicon.**
+> **Note on naming:** Renamed to **C64U Studio** (formerly C64 Studio) to avoid confusion with Endurion's long-running C64 Studio IDE on itch.io and CSDb. Legacy `c64-studio` / `C64-Studio.bat` entry points remain as aliases alongside `c64u-studio` / `C64U-Studio.bat`.
 
-![C64 Studio Multi-Language IDE](screenshots/C64_Studio/02_C64_Studio_Python_to_6502_IDE.png)
+> **Code in 6502 Assembly, C (Oscar64), or Python — or prompt Antigravity / Claude Code directly inside a Commodore 64 CRT screen — and deploy via sub-second DMA (`F5`) or persistent FTP (`DEPLOY FTP`) to real C64U silicon.**
+
+![C64U Studio Multi-Language IDE](screenshots/C64_Studio/02_C64_Studio_Python_to_6502_IDE.png)
 
 ---
 
 ## 🆕 Latest Changes & Release Highlights
 
-* **🖥️ Unified `C64 Studio` Multi-Language IDE (`c64-studio` / `C64-Studio.bat`)**:
+* **💾 Persistent FTP Deploy to C64U Storage (`DEPLOY FTP` / `c64u-bridge deploy` / `c64_ftp_deploy`)**:
+  * Uses Python's standard-library `ftplib` to upload compiled `.prg`, `.d64`, `.crt`, and sibling per-title `.cfg` files directly to C64U SD/USB storage (e.g., `/SD/c64u-studio`), persisting builds across resets while keeping HTTP DMA (`F5`) as the instant fast path.
+* **⚙️ C64U Firmware 1.2.1 Per-Title `.cfg` Profiles (Pydantic v2)**:
+  * Automatically writes sibling `<stem>.cfg` configuration files beside every exported game (video standard, UltiSID 6581/8580, joystick port, CPU speed & turbo control, `[C64 and Cartridge Settings]` REU size/enable, and cartridge preference) — configured out of the box for **Heliscape** and **Tornado**.
+* **🔍 Firmware 1.2.1 Awareness & Built-In Monitor Hints**:
+  * Reads the device's firmware version over `httpx` on connect and warns clearly if it is below **1.2.1**. Deployment Validation Reports (`Shift+F11`) now surface a **"Break into Monitor"** hint with ready-to-run `d <entry>` / `m 0400 04FF` commands and debug symbols for the C64U 1.2.1 built-in machine code monitor.
+* **🧩 EasyFlash `.crt` Cartridge Export (`Shift+F7`)**:
+  * Builds bootable EasyFlash `.crt` cartridges (with `struct` + `dataclasses` CRT headers & CHIP packets and optional Bank 63 flash save sector for saved high scores) directly via `Shift+F7`.
+* **🚀 "Made For U(ltimate)" Template & 1 MHz Compatibility Check**:
+  * New **Made For U(ltimate)** game starter template (`GAMES → MADE FOR U [NEW]`) featuring runtime 1750 REU (`$DF00-$DF0A`) and Turbo-mode detection, paired with a strict stock **1 MHz + no-REU compatibility check** (`1MHZ CHECK [MFU]` / `game_check.py --check-1mhz`).
+* **🖥️ Unified `C64U Studio` Multi-Language IDE (`c64u-studio` / `C64U-Studio.bat`)**:
   * Upgraded and renamed the legacy TUI into **C64 Studio** (`src/c64u_bridge/c64_studio.py`, with `tui.py` preserved as a backwards-compatible shim) and made it the single default development hub (retiring redundant standalone interactive CLI subcommands and removing legacy ZX Spectrum themes for a pure Commodore 64 aesthetic).
   * Authentic `LOAD "C64-BRIDGE",8,1` startup animation with animated VIC-II fast-loader raster bars, a configurable end-of-boot pause, and the embedded **Pet Me 64** (`PetMe64.ttf`) bitmap font.
 * **🤖 Built-in Google Antigravity CLI (`agy`) Integration**:

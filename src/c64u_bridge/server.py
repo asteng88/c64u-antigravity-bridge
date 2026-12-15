@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from .async_jobs import AsyncJobManager
 from .client import C64UClient, C64UClientError
 from .compiler import CrossCompiler
 from .screen import format_screen
@@ -242,6 +243,16 @@ def create_tool_definitions() -> List[Dict[str, Any]]:
                         "type": "string",
                         "description": "Optional cartridge title (up to 32 ASCII characters)."
                     },
+                    "stock_64k": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Pad EasyFlash cartridge to a stock 64 KB layout (4 x 16 KB banks, like Mappy C64 / Ternary Transformer)."
+                    },
+                    "reserve_save_bank": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Reserve an extra $FF-filled 16 KB EasyFlash bank for EAPI high-score / save persistence."
+                    },
                     "run_on_c64u": {
                         "type": "boolean",
                         "default": False,
@@ -294,8 +305,155 @@ def create_tool_definitions() -> List[Dict[str, Any]]:
             }
         },
         {
+            "name": "c64_ftp_deploy",
+            "description": "Uploads compiled .prg, .d64, and/or .crt files (plus sibling per-title .cfg) directly to persistent C64U SD/USB storage over FTP using stdlib ftplib. Keep c64_build_and_run / c64_run_binary for fast volatile DMA runs; use this to persist builds on C64U storage.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "paths": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "One or more local .prg, .d64, .crt, or .cfg file paths to upload."
+                    },
+                    "remote_dir": {
+                        "type": "string",
+                        "default": "/SD/c64u-studio",
+                        "description": "Destination directory on C64U storage (e.g. '/SD/games' or '/Usb0/games')."
+                    },
+                    "include_cfg": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "Automatically upload sibling .cfg per-title config files alongside .prg/.d64/.crt."
+                    }
+                },
+                "required": ["paths"]
+            }
+        },
+        {
+            "name": "c64_raster_profile",
+            "description": "Runs the Per-Scanline Cycle Budget & Bad-Line Profiler on Python-to-6502 (wait_raster), 6502 ASM, or Oscar64/CC65 C source code to catch PAL (63 cyc/line) and NTSC (65 cyc/line, 263 lines) raster-split overflows, VIC-II bad-line steals (-40 cycles), and sprite DMA penalties.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "source_path": {
+                        "type": "string",
+                        "description": "Path to a .py, .asm/.s, or .c/.cpp C64 source file."
+                    },
+                    "yscroll": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 7,
+                        "default": 3,
+                        "description": "VIC-II $D011 YSCROLL value (0..7, default 3) for bad-line alignment."
+                    },
+                    "active_sprites": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 8,
+                        "default": 0,
+                        "description": "Number of active hardware sprites enabled on the profiled scanlines (0..8)."
+                    }
+                },
+                "required": ["source_path"]
+            }
+        },
+        {
+            "name": "c64_start_soak_test",
+            "description": "Async non-blocking hardware soak test: kicks off compile (Oscar64/CC65/KickAss/ACME/Python or existing .prg/.crt), DMA push to C64U, raster profiling, and multi-second telemetry sampling in the background. Returns immediately with JSON {\"status\": \"running\", \"job_id\": ...}; poll progress or cancel with c64_job_status.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "source_path": {
+                        "type": "string",
+                        "description": "Path to .c/.cpp/.asm/.s/.py source or compiled .prg/.crt binary."
+                    },
+                    "assembler": {
+                        "type": "string",
+                        "enum": ["auto", "kickass", "acme", "oscar64", "cc65"],
+                        "default": "auto"
+                    },
+                    "duration_sec": {
+                        "type": "number",
+                        "default": 5.0,
+                        "description": "Duration of the C64U hardware soak test in seconds (0.05 to 300)."
+                    },
+                    "sample_interval_sec": {
+                        "type": "number",
+                        "default": 0.5,
+                        "description": "Seconds between non-invasive DMA Screen/VIC-II/SID telemetry samples."
+                    },
+                    "watch_addresses": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional hex addresses to watch during soak (e.g. ['$0314', '$D020'] or '$0314:6')."
+                    }
+                },
+                "required": ["source_path"]
+            }
+        },
+        {
+            "name": "c64_job_status",
+            "description": "Polls the status of an async MCP background job started by c64_start_soak_test (returns JSON with status='running'|'completed'|'failed'|'cancelled', progress_pct, telemetry samples, and final validation report), lists all jobs if job_id is omitted, or cancels a running job when cancel=true.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "job_id": {
+                        "type": "string",
+                        "description": "Job ID returned by c64_start_soak_test. Omit to list all tracked jobs."
+                    },
+                    "cancel": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "If true, request early cancellation of a running job."
+                    },
+                    "include_samples": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "Include per-sample hardware telemetry array in the JSON payload."
+                    }
+                }
+            }
+        },
+        {
+            "name": "c64_monitor_sync",
+            "description": "Syncs breakpoints (@break comments, explicit hex addresses, or symbol names), debug labels, and live byte-level memory diffs into a C64U v1.2+ Machine Code Monitor script (.mon + .vs), with optional FTP upload to C64U storage.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target_path": {
+                        "type": "string",
+                        "description": "Path to compiled .prg, source file, or build directory."
+                    },
+                    "source_path": {
+                        "type": "string",
+                        "description": "Optional source file to scan for // @break, ; @break, or # @break annotations."
+                    },
+                    "breakpoints": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional explicit breakpoints (hex address like '$0810' or symbol name like 'irq_handler', optionally with 'if <cond>')."
+                    },
+                    "include_last_diffs": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "Include live byte-level memory diffs from the latest Deployment Validation Report."
+                    },
+                    "upload_ftp": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Upload the generated .mon and .vs files to C64U storage over FTP."
+                    },
+                    "remote_dir": {
+                        "type": "string",
+                        "description": "Optional remote FTP directory on C64U storage (defaults to /SD/c64u-studio)."
+                    }
+                },
+                "required": ["target_path"]
+            }
+        },
+        {
             "name": "c64_status",
-            "description": "Checks connectivity and retrieves firmware and device information from the C64U hardware.",
+            "description": "Checks connectivity and retrieves firmware and device information from the C64U hardware, warning if firmware is below 1.2.1.",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -325,10 +483,12 @@ class MCPServerHandler:
         client: Optional[C64UClient] = None,
         compiler: Optional[CrossCompiler] = None,
         validator: Optional[DeploymentValidator] = None,
+        job_manager: Optional[AsyncJobManager] = None,
     ):
         self.client = client or C64UClient()
         self.compiler = compiler or CrossCompiler()
         self.validator = validator or DeploymentValidator()
+        self.job_manager = job_manager or AsyncJobManager()
 
     def execute_tool(self, name: str, args: Dict[str, Any]) -> str:
         """Route tool calls to appropriate backend methods."""
@@ -370,6 +530,7 @@ class MCPServerHandler:
                     client=self.client,
                     source_name=Path(src_path).name,
                     prg_path=result.output_prg,
+                    source_path=src_obj if (src_obj and src_obj.exists()) else None,
                     compilation_result=result,
                     assembler_used=assembler,
                     execution_mode="DMA_RUN",
@@ -546,6 +707,8 @@ class MCPServerHandler:
                     prg_path,
                     crt_path=args.get("output_crt"),
                     title=args.get("title"),
+                    stock_64k=bool(args.get("stock_64k", False)),
+                    reserve_save_bank=bool(args.get("reserve_save_bank", False)),
                 )
                 cfg_path = write_title_config(out_crt, source_path=src_for_cfg)
                 run_msg = ""
@@ -602,9 +765,133 @@ class MCPServerHandler:
                 )
                 return f"✅ {res.summary()}"
 
+            elif name == "c64_ftp_deploy":
+                from .ftp_deploy import deploy_to_c64u_ftp
+
+                paths = args.get("paths") or []
+                if isinstance(paths, str):
+                    paths = [paths]
+                res = deploy_to_c64u_ftp(
+                    paths,
+                    host=self.client.host,
+                    password=self.client.password,
+                    remote_dir=args.get("remote_dir"),
+                    include_cfg=bool(args.get("include_cfg", True)),
+                )
+                emit_studio_bridge_event(
+                    "done",
+                    name,
+                    ok=res.ok,
+                    summary=res.summary(),
+                )
+                return f"✅ {res.summary()}" if res.ok else f"❌ {res.summary()}"
+
+            elif name == "c64_raster_profile":
+                from .raster_profiler import profile_source_file
+
+                src_path = Path(args.get("source_path"))
+                if not src_path.is_file():
+                    return f"❌ File not found: {src_path}"
+                yscroll = int(args.get("yscroll", 3))
+                active_sprites = int(args.get("active_sprites", 0))
+                prof = profile_source_file(src_path, yscroll=yscroll, active_sprites=active_sprites)
+                icon = "⚠️" if prof.has_overflow else "✅"
+                return f"{icon} Per-Scanline Cycle Budget & Bad-Line Profile:\n{prof.format_report()}"
+
+            elif name == "c64_start_soak_test":
+                src_path = Path(args.get("source_path"))
+                if not src_path.is_file():
+                    return json.dumps({"status": "failed", "error": f"File not found: {src_path}"}, indent=2)
+                raw_watches = args.get("watch_addresses") or []
+                parsed_watches: List[tuple[int, int]] = []
+                for item in raw_watches:
+                    spec = str(item).strip()
+                    if not spec:
+                        continue
+                    if ":" in spec:
+                        addr_s, len_s = spec.split(":", 1)
+                        parsed_watches.append((parse_address(addr_s), max(1, min(64, int(len_s)))))
+                    else:
+                        parsed_watches.append((parse_address(spec), 8))
+
+                job_payload = self.job_manager.start_soak_test(
+                    src_path,
+                    client=self.client,
+                    compiler=self.compiler,
+                    validator=self.validator,
+                    assembler=str(args.get("assembler", "auto")),
+                    duration_sec=float(args.get("duration_sec", 5.0)),
+                    sample_interval_sec=float(args.get("sample_interval_sec", 0.5)),
+                    watch_addresses=parsed_watches or None,
+                    on_event=lambda ph, msg, ok: emit_studio_bridge_event(
+                        ph, name, ok=ok, summary=msg, source_path=src_path
+                    ),
+                )
+                return json.dumps(job_payload, indent=2)
+
+            elif name == "c64_job_status":
+                job_id = args.get("job_id")
+                if not job_id:
+                    return json.dumps({"jobs": self.job_manager.list_jobs()}, indent=2)
+                if bool(args.get("cancel", False)):
+                    payload = self.job_manager.cancel_job(str(job_id))
+                else:
+                    payload = self.job_manager.get_status(
+                        str(job_id),
+                        include_samples=bool(args.get("include_samples", True)),
+                    )
+                if payload is None:
+                    return json.dumps({"status": "not_found", "job_id": str(job_id)}, indent=2)
+                return json.dumps(payload, indent=2)
+
+            elif name == "c64_monitor_sync":
+                from .monitor_sync import MemoryByteDiff, sync_monitor_session
+
+                target_path = Path(args.get("target_path"))
+                source_arg = args.get("source_path")
+                diffs: List[MemoryByteDiff] = []
+                if bool(args.get("include_last_diffs", True)) and self.validator._last_report_dict:
+                    for md in self.validator._last_report_dict.get("memory_byte_diffs") or []:
+                        try:
+                            old_b = bytes(int(tok, 16) for tok in str(md.get("old_hex", "")).split())
+                            new_b = bytes(int(tok, 16) for tok in str(md.get("new_hex", "")).split())
+                            diffs.append(
+                                MemoryByteDiff(
+                                    address=int(md.get("address", 0)),
+                                    old_bytes=old_b,
+                                    new_bytes=new_b,
+                                    region_name=str(md.get("region_name", "RAM")),
+                                )
+                            )
+                        except (TypeError, ValueError):
+                            continue
+
+                res = sync_monitor_session(
+                    target_path,
+                    source_path=Path(source_arg) if source_arg else None,
+                    explicit_breakpoints=args.get("breakpoints") or None,
+                    memory_diffs=diffs,
+                    upload_ftp=bool(args.get("upload_ftp", False)),
+                    ftp_host=self.client.host,
+                    ftp_password=self.client.password,
+                    remote_dir=args.get("remote_dir"),
+                )
+                emit_studio_bridge_event(
+                    "done",
+                    name,
+                    ok=res.ok,
+                    summary=res.summary(),
+                    prg_path=res.mon_path,
+                )
+                return f"✅ {res.summary()}\n\n{res.script_text}"
+
             elif name == "c64_status":
+                from .client import check_firmware_version
+
                 info = self.client.get_info()
-                return f"🖥️ C64U Status:\n{json.dumps(info, indent=2)}"
+                fw = check_firmware_version(info)
+                warn_line = f"\n⚠️ WARNING: {fw.warning_message}" if fw.warning_message else ""
+                return f"🖥️ C64U Status (Firmware {fw.raw_version}):\n{json.dumps(info, indent=2)}{warn_line}"
 
             else:
                 return f"❌ Unrecognized tool: {name}"

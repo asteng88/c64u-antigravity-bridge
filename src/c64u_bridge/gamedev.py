@@ -59,6 +59,9 @@ GAME_TOOLS: dict[str, GameTool] = {
                  "Run a game headless and report engine bugs: raster IRQ fighting a screen's mode, stuck SID "
                  "voices, fine scroll wrapping without the screen moving",
                  ("--frames", "1500")),
+        GameTool("gamecheck_1mhz", "1MHZ COMPAT CHECK", "tools/gamecheck/game_check.py", (".prg",),
+                 "Made For U(ltimate) check: verify the PRG still runs cleanly at stock 1 MHz with no REU",
+                 ("--frames", "300", "--check-1mhz")),
         GameTool("c64sim", "C64 SCREENSHOT", "tools/c64sim/c64sim.py", (".prg",),
                  "Run a PRG headless (VIC-II, raster IRQs, sprites) for 300 frames and save a screenshot",
                  ("--frames", "300", "--scale", "2")),

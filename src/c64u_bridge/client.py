@@ -6,14 +6,99 @@ Provides synchronous and asynchronous methods to interact with the Commodore 64 
 from __future__ import annotations
 
 import os
+import re
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 import httpx
 
 from .env import load_env
 
 # Ensure .env is loaded
 load_env()
+
+MIN_RECOMMENDED_FIRMWARE = "1.2.1"
+_FW_VERSION_RE = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?")
+
+
+@dataclass(frozen=True)
+class FirmwareStatus:
+    """Parsed C64 Ultimate firmware version and 1.2.1 capability check."""
+
+    raw_version: str
+    parsed_version: Tuple[int, ...] = ()
+    minimum_recommended: str = MIN_RECOMMENDED_FIRMWARE
+    is_below_recommended: bool = False
+    supports_monitor: bool = True
+    supports_per_title_cfg: bool = True
+    supports_ftp: bool = True
+    warning_message: Optional[str] = None
+
+
+def parse_firmware_version(
+    info_or_version: Union[str, Dict[str, Any], None],
+) -> Tuple[str, Tuple[int, ...]]:
+    """Extract raw firmware version string and `(major, minor, patch)` tuple from C64U `/v1/info`."""
+    raw = ""
+    if isinstance(info_or_version, dict):
+        for key in ("firmware_version", "firmware", "version", "product_version"):
+            val = info_or_version.get(key)
+            if val not in (None, ""):
+                raw = str(val).strip()
+                break
+        if not raw and info_or_version.get("product"):
+            raw = str(info_or_version["product"]).strip()
+    elif info_or_version is not None:
+        raw = str(info_or_version).strip()
+
+    if not raw:
+        return ("UNKNOWN", ())
+    m = _FW_VERSION_RE.search(raw)
+    if not m:
+        return (raw, ())
+    major = int(m.group(1))
+    minor = int(m.group(2))
+    patch = int(m.group(3)) if m.group(3) is not None else 0
+    return (raw, (major, minor, patch))
+
+
+def check_firmware_version(
+    info_or_version: Union[str, Dict[str, Any], None],
+    minimum: str = MIN_RECOMMENDED_FIRMWARE,
+) -> FirmwareStatus:
+    """Check whether a connected C64U reports firmware >= 1.2.1 and build a warning if older."""
+    raw, parsed = parse_firmware_version(info_or_version)
+    _, min_tuple = parse_firmware_version(minimum)
+    if not min_tuple:
+        min_tuple = (1, 2, 1)
+
+    if parsed and parsed < min_tuple:
+        warn = (
+            f"C64U firmware {raw} is below recommended {minimum}. "
+            f"Update to Firmware {minimum}+ for per-title .cfg auto-load, "
+            f"the built-in machine code monitor, FTP storage support, and 4 MB .crt cartridges."
+        )
+        return FirmwareStatus(
+            raw_version=raw,
+            parsed_version=parsed,
+            minimum_recommended=minimum,
+            is_below_recommended=True,
+            supports_monitor=False,
+            supports_per_title_cfg=False,
+            supports_ftp=False,
+            warning_message=warn,
+        )
+
+    return FirmwareStatus(
+        raw_version=raw,
+        parsed_version=parsed,
+        minimum_recommended=minimum,
+        is_below_recommended=False,
+        supports_monitor=True,
+        supports_per_title_cfg=True,
+        supports_ftp=True,
+        warning_message=None,
+    )
 
 
 class C64UClientError(Exception):
@@ -51,6 +136,30 @@ class C64UClient:
         self.timeout = timeout
         self.base_url = f"http://{self.host}:{self.port}/v1"
 
+    def configure(
+        self,
+        *,
+        host: Optional[str] = None,
+        port: Optional[int] = None,
+        password: Optional[str] = None,
+        clear_password: bool = False,
+    ) -> None:
+        """Update C64U target host/IP, port, and optional network password live."""
+        if host is not None:
+            cleaned = host.strip()
+            for prefix in ("http://", "https://"):
+                if cleaned.lower().startswith(prefix):
+                    cleaned = cleaned[len(prefix):]
+            cleaned = cleaned.split("/", 1)[0].strip()
+            self.host = cleaned or "c64u.local"
+        if port is not None:
+            self.port = int(port)
+        if clear_password:
+            self.password = None
+        elif password is not None:
+            self.password = password if password != "" else None
+        self.base_url = f"http://{self.host}:{self.port}/v1"
+
     def _headers(self) -> Dict[str, str]:
         headers: Dict[str, str] = {}
         if self.password:
@@ -70,6 +179,11 @@ class C64UClient:
                 return about_res.json()
         except Exception as e:
             raise C64UClientError(f"Failed to connect to C64U at {self.base_url}: {e}") from e
+
+    def check_firmware(self, minimum: str = MIN_RECOMMENDED_FIRMWARE) -> FirmwareStatus:
+        """Query C64U `/v1/info` via `httpx` and validate the firmware version against 1.2.1."""
+        info = self.get_info()
+        return check_firmware_version(info, minimum=minimum)
 
     def run_prg(self, prg: Union[bytes, Path, str]) -> Dict[str, Any]:
         """
