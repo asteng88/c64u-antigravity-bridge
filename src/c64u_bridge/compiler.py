@@ -164,8 +164,10 @@ class CrossCompiler:
         return bool(Path(tool_bin).is_file() or shutil.which(tool_bin))
 
     def detect_assembler(self, source_path: Path) -> str:
-        """Infer best assembler or C/C++ compiler based on file extension and content directives."""
+        """Infer best assembler, C/C++ compiler, or BASIC tokenizer based on file extension and content directives."""
         suffix = source_path.suffix.lower()
+        if suffix in [".bas", ".pbas"]:
+            return "basic"
         if suffix in [".cpp", ".cc", ".cxx"]:
             return "oscar64"
 
@@ -213,9 +215,9 @@ class CrossCompiler:
         Compile a source file into a C64 PRG (and write an Ultimate 3.15 per-title .cfg).
         
         Args:
-            source_path: Path to source file (.asm, .s, .c, .cpp).
+            source_path: Path to source file (.asm, .s, .c, .cpp, .bas, .pbas).
             output_prg: Optional destination .prg path.
-            assembler: 'kickass', 'acme', 'oscar64', 'cc65', or 'auto'.
+            assembler: 'kickass', 'acme', 'oscar64', 'cc65', 'basic', or 'auto'.
             extra_flags: Additional compiler flags.
             write_cfg: When True (default), writes a sibling `<stem>.cfg` per-title config.
             title_config: Optional `TitleConfig` override for the generated `.cfg`.
@@ -256,6 +258,8 @@ class CrossCompiler:
             result = self._compile_oscar64(src, out, flags)
         elif asm in ["cc65", "cl65"]:
             result = self._compile_cc65(src, out, flags)
+        elif asm in ["basic", "pbasic"]:
+            result = self._compile_basic(src, out, flags)
         else:
             result = CompilationResult(
                 success=False,
@@ -280,7 +284,13 @@ class CrossCompiler:
         if not result.success and should_log:
             try:
                 err_txt = result.error_message or result.stderr or result.stdout or "Unknown compilation failure."
-                lang = "c" if src.suffix.lower() in (".c", ".cpp", ".cc", ".cxx", ".h") else "asm"
+                suf = src.suffix.lower()
+                if suf in (".c", ".cpp", ".cc", ".cxx", ".h"):
+                    lang = "c"
+                elif suf in (".bas", ".pbas"):
+                    lang = "basic"
+                else:
+                    lang = "asm"
                 append_build_error(
                     f"{asm.upper()} COMPILE",
                     err_txt,
@@ -420,6 +430,24 @@ class CrossCompiler:
                     "Ensure 'oscar64' is installed in tools/oscar64/bin, on PATH, or set OSCAR64_BIN in .env (run setup_bridge.py)."
                 ),
             )
+
+    def _compile_basic(self, src: Path, out: Path, flags: List[str]) -> CompilationResult:
+        """Tokenize Commodore 64 BASIC V2 or line-number-free pBASIC source into an $0801 .prg."""
+        from .basic_editor import save_basic_to_prg
+
+        crunch = any(f.lower() in ("--crunch", "-crunch", "crunch") for f in flags)
+        res = save_basic_to_prg(src, out, auto_pbasic=True, crunch=crunch)
+        stdout_lines = [res.summary()]
+        if res.warnings:
+            stdout_lines.extend(f"WARN: {w}" for w in res.warnings)
+        stderr_txt = "\n".join(res.errors)
+        return CompilationResult(
+            success=bool(res.success and out.exists()),
+            output_prg=out if (res.success and out.exists()) else None,
+            stdout="\n".join(stdout_lines),
+            stderr=stderr_txt,
+            error_message=None if res.success else (stderr_txt or "BASIC compilation failed."),
+        )
 
     def compile_to_tap(
         self,

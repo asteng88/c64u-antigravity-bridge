@@ -798,6 +798,94 @@ if HAS_MODERNTTK:
                 icon_col = p.fg_muted
             self._icon_img = mtk.icons.create_icon_image("close", size=11, color=icon_col)
             self.create_image(s // 2, s // 2, image=self._icon_img, anchor="center")
+else:
+    class StudioButton(tk.Button):  # type: ignore[no-redef]
+        def __init__(self, master: tk.Misc, **kwargs: Any) -> None:
+            for k in ("bootstyle", "icon", "height", "min_width", "radius", "surface_role"):
+                kwargs.pop(k, None)
+            super().__init__(master, **kwargs)
+
+    class StudioBadge(tk.Label):  # type: ignore[no-redef]
+        def __init__(self, master: tk.Misc, **kwargs: Any) -> None:
+            for k in ("bootstyle", "height", "min_width", "radius", "surface_role"):
+                kwargs.pop(k, None)
+            super().__init__(master, **kwargs)
+
+    class StudioSwitch(tk.Checkbutton):  # type: ignore[no-redef]
+        def __init__(self, master: tk.Misc, **kwargs: Any) -> None:
+            for k in ("bootstyle", "surface_role"):
+                kwargs.pop(k, None)
+            super().__init__(master, **kwargs)
+
+    class StudioCheckbox(tk.Checkbutton):  # type: ignore[no-redef]
+        def __init__(self, master: tk.Misc, **kwargs: Any) -> None:
+            for k in ("bootstyle", "surface_role"):
+                kwargs.pop(k, None)
+            super().__init__(master, **kwargs)
+
+    class StudioRadioButton(tk.Radiobutton):  # type: ignore[no-redef]
+        def __init__(self, master: tk.Misc, **kwargs: Any) -> None:
+            for k in ("bootstyle", "surface_role"):
+                kwargs.pop(k, None)
+            super().__init__(master, **kwargs)
+
+    class StudioCombobox(tk.Entry):  # type: ignore[no-redef]
+        def __init__(self, master: tk.Misc, **kwargs: Any) -> None:
+            for k in ("values", "bootstyle", "height", "on_select", "command", "surface_role"):
+                kwargs.pop(k, None)
+            super().__init__(master, **kwargs)
+
+    class StudioEntry(tk.Entry):  # type: ignore[no-redef]
+        def __init__(self, master: tk.Misc, **kwargs: Any) -> None:
+            for k in ("placeholder", "bootstyle", "height", "surface_role"):
+                kwargs.pop(k, None)
+            super().__init__(master, **kwargs)
+
+    class StudioPasswordEntry(tk.Entry):  # type: ignore[no-redef]
+        def __init__(self, master: tk.Misc, **kwargs: Any) -> None:
+            for k in ("placeholder", "bootstyle", "height", "surface_role"):
+                kwargs.pop(k, None)
+            kwargs.setdefault("show", "*")
+            super().__init__(master, **kwargs)
+
+    class StudioSearchBar(tk.Entry):  # type: ignore[no-redef]
+        def __init__(self, master: tk.Misc, **kwargs: Any) -> None:
+            for k in ("placeholder", "bootstyle", "height", "on_search", "surface_role"):
+                kwargs.pop(k, None)
+            super().__init__(master, **kwargs)
+
+    class StudioScrollbar(tk.Scrollbar):  # type: ignore[no-redef]
+        pass
+
+    class StudioSegmentedButton(tk.Frame):  # type: ignore[no-redef]
+        def __init__(self, master: tk.Misc, **kwargs: Any) -> None:
+            self._values = list(kwargs.pop("values", ()))
+            self._val = kwargs.pop("default", self._values[0] if self._values else "")
+            self._cmd = kwargs.pop("command", None)
+            for k in ("pill", "bootstyle", "height", "surface_role"):
+                kwargs.pop(k, None)
+            super().__init__(master, **kwargs)
+
+        def get(self) -> str:
+            return str(self._val)
+
+        def set(self, val: str, notify: bool = True) -> None:
+            self._val = val
+            if notify and self._cmd:
+                self._cmd(val)
+
+    class StudioMenuButton(tk.Menubutton):  # type: ignore[no-redef]
+        def __init__(self, master: tk.Misc, **kwargs: Any) -> None:
+            for k in ("bootstyle", "icon", "height", "surface_role"):
+                kwargs.pop(k, None)
+            super().__init__(master, **kwargs)
+
+    class StudioCloseButton(tk.Button):  # type: ignore[no-redef]
+        def __init__(self, master: tk.Misc, **kwargs: Any) -> None:
+            for k in ("size", "surface_role"):
+                kwargs.pop(k, None)
+            kwargs.setdefault("text", "×")
+            super().__init__(master, **kwargs)
 
 
 _KEEP_UPPER_TOKENS = frozenset(
@@ -806,6 +894,7 @@ _KEEP_UPPER_TOKENS = frozenset(
         "DMA", "CPU", "ZIP", "AGY", "CLAUDE", "CLI", "AI", "LAN", "SD", "SIM",
         "MFU", "1MHZ", "6510", "6502", "RAM", "OSCAR64", "BUILD.PY", "HYPER.TAP",
         "HYPERLOAD", ".C", ".PY", ".ASM", ".SID", ".TAP", ".D64", ".CRT", "ISO",
+        "BAS", "BASIC", "PBASIC", ".BAS", ".PBAS", "V2", "PETSCII", "IDE", "GITHUB", "GIT",
     }
 )
 
@@ -855,9 +944,11 @@ MENU_ITEM_ICONS: Dict[str, str] = {
     "btn-new-c": "code",
     "btn-new-py": "code",
     "btn-new-asm": "code",
+    "btn-new-basic": "code",
     "btn-new-sid": "music",
     "btn-save": "save",
     "btn-save-all": "save",
+    "btn-github-sync": "upload",
     "btn-close-tab": "file",
     "btn-export-tap": "download",
     "btn-export-hyperload": "zap",
@@ -874,6 +965,11 @@ MENU_ITEM_ICONS: Dict[str, str] = {
     "btn-package-release": "upload",
     "btn-compile-sid": "music",
     "btn-py-to-asm-menu": "code",
+    "btn-pbasic-convert": "code",
+    "btn-basic-renumber": "sliders",
+    "btn-ide-debugger": "bug",
+    "btn-branch-viewer": "layers",
+    "btn-asm-advisor": "zap",
     "btn-load-prg": "upload",
     "btn-validation-rep": "check",
     "btn-refresh": "refresh",

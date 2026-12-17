@@ -28,6 +28,7 @@ KIND_LABELS = {
     "python": "PYTHON SOURCE (MOS 6502 DIALECT)",
     "c": "C / C++ SOURCE (OSCAR64 / CC65)",
     "asm": "6502 ASSEMBLY",
+    "basic": "COMMODORE BASIC V2 / pBASIC",
 }
 # where a new file of each kind goes inside a project
 KIND_FOLDERS = {"sprites": "sprites", "tileset": "map", "isotiles": "map", "koala": "screens", "song": "music", "levels": "map"}
@@ -646,6 +647,8 @@ def classify_file(path: Path) -> str:
         return "asm"
     if ext in (".c", ".cpp", ".cc", ".cxx", ".h"):
         return "c"
+    if ext in (".bas", ".pbas"):
+        return "basic"
     if ext != ".py":
         return ext.lstrip(".")
     if path.name.lower() == "build.py":

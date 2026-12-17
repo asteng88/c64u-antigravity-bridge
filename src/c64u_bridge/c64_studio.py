@@ -138,6 +138,20 @@ from .prg_decompiler import (
     decompile_tap_file,
     inspect_media_stages,
 )
+from .basic_editor import (
+    NEW_BASIC_TEMPLATE,
+    compile_basic,
+    is_pbasic_source,
+    preprocess_pbasic,
+    renumber_basic,
+)
+from .github_window import GitHubSyncWindow
+from .ide_tools_windows import (
+    AsmAdvisorWindow,
+    BranchViewerWindow,
+    DebuggerWindow,
+    PetsciiPickerModal,
+)
 from .screen import format_screen
 from .sid_compiler import compile_sid_source
 from .sid_decompiler import SidDecompileError, decompile_sid_file
@@ -199,6 +213,21 @@ C_HW_PATTERN = re.compile(
     r"\b(VIC_[A-Z0-9_]+|SID_[A-Z0-9_]+|CIA[12]_[A-Z0-9_]+|SCREEN_RAM|COLOR_RAM|vic|sid|cia1|cia2)\b"
 )
 C_COMMENT_PATTERN = re.compile(r"(//[^\n]*|/\*[\s\S]*?\*/)", re.MULTILINE)
+
+BASIC_KEYWORDS_PATTERN = re.compile(
+    r"\b("
+    r"END|FOR|NEXT|DATA|INPUT#|INPUT|DIM|READ|LET|GOTO|RUN|IF|RESTORE|"
+    r"GOSUB|RETURN|STOP|ON|WAIT|LOAD|SAVE|VERIFY|DEF|POKE|PRINT#|PRINT|"
+    r"CONT|LIST|CLR|CMD|SYS|OPEN|CLOSE|GET|NEW|TAB|TO|FN|SPC|THEN|NOT|"
+    r"STEP|AND|OR|SGN|INT|ABS|USR|FRE|POS|SQR|RND|LOG|EXP|COS|SIN|TAN|"
+    r"ATN|PEEK|LEN|STR\$|VAL|ASC|CHR\$|LEFT\$|RIGHT\$|MID\$|GO"
+    r")\b",
+    re.IGNORECASE,
+)
+BASIC_PETSCII_PATTERN = re.compile(r"\{[A-Za-z0-9_$\-\*\s]+\}")
+BASIC_LABEL_PATTERN = re.compile(r"(^\s*@?[A-Za-z_][A-Za-z0-9_]*:|@[A-Za-z_][A-Za-z0-9_]*)", re.MULTILINE)
+BASIC_LINENO_PATTERN = re.compile(r"(^\s*\d+|\b(?:53248|53265|53266|53269|53272|53280|53281|54272|54273|54276|54277|54278|54296|56320|56321)\b)", re.MULTILINE)
+BASIC_COMMENT_PATTERN = re.compile(r"(\bREM\b[^\n]*|//[^\n]*|'[^\n]*)", re.IGNORECASE | re.MULTILINE)
 
 NEW_C_TEMPLATE = """// ============================================================================
 // C64U STUDIO — C99 / C++ SOURCE FOR OSCAR64 OR CC65 (.C)
@@ -354,7 +383,7 @@ class FilteredDirectoryTree:
             ".idea",
             ".vscode",
         }
-        supported = {".py", ".asm", ".s", ".sid", ".prg", ".tap", ".d64", ".c", ".cpp", ".cc", ".cxx", ".h", ".sym", ".bin"}
+        supported = {".py", ".asm", ".s", ".bas", ".pbas", ".sid", ".prg", ".tap", ".d64", ".c", ".cpp", ".cc", ".cxx", ".h", ".sym", ".bin"}
         filtered: list[Path] = []
         for p in paths:
             if p.name in ignored or p.name.startswith("."):
@@ -1537,6 +1566,7 @@ class OpenFileModal:
         "all": None,
         "build": {".py"},
         "asm": {".asm", ".s"},
+        "basic": {".bas", ".pbas"},
         "c": {".c", ".cpp", ".cc", ".cxx", ".h"},
         "py": {".py"},
         "sid": {".sid"},
@@ -1913,6 +1943,8 @@ class NewFileModal:
                 parent.action_new_py_template()
             elif choice == "asm":
                 parent.action_new_asm_template()
+            elif choice == "basic":
+                parent.action_new_basic_template()
             elif choice == "sid":
                 parent.action_new_sid_template()
             if callback:
@@ -1923,7 +1955,8 @@ class NewFileModal:
             ("c", "btn_c", "[1] C SOURCE (.C)          — OSCAR64 / CC65 OPTIMIZING COMPILER", "1. C Source (.c) — Oscar64 / CC65 Optimizing Compiler", "code"),
             ("py", "btn_py", "[2] PYTHON (.PY)           — MOS 6502 BARE-METAL TRANSPILER", "2. Python (.py) — MOS 6502 Bare-Metal Transpiler", "code"),
             ("asm", "btn_asm", "[3] 6502 ASSEMBLY (.ASM)   — KICKASSEMBLER V5.X NATIVE", "3. 6502 Assembly (.asm) — KickAssembler v5.x Native", "cpu"),
-            ("sid", "btn_sid", "[4] SID MUSIC (.SID)       — MOS 6581/8580 PSID V2 DRIVER", "4. SID Music (.sid) — MOS 6581/8580 PSID v2 Driver", "music"),
+            ("basic", "btn_basic", "[4] BASIC V2 / pBASIC (.BAS) — LINE-FREE LABELS & $0801 PRG", "4. BASIC V2 / pBASIC (.bas) — Line-Number-Free Labels & $0801 PRG", "code"),
+            ("sid", "btn_sid", "[5] SID MUSIC (.SID)       — MOS 6581/8580 PSID V2 DRIVER", "5. SID Music (.sid) — MOS 6581/8580 PSID v2 Driver", "music"),
         ]
         for code, attr_name, label_txt, mod_txt, ic in specs:
             b = ms.button(
@@ -1935,13 +1968,13 @@ class NewFileModal:
                 variant="subtle" if ms.is_modern else "filled",
                 pill=False,
                 icon=ic if ms.is_modern else None,
-                height=44,
+                height=40,
                 retro_size=9,
                 anchor="w",
                 padx=14,
-                pady=9,
+                pady=7,
             )
-            b.pack(fill=tk.X, pady=4)
+            b.pack(fill=tk.X, pady=3)
             setattr(self, attr_name, b)
 
         btn_row = ms.frame(dlg, surface="bg")
@@ -1964,7 +1997,8 @@ class NewFileModal:
         dlg.bind("1", lambda _e: _pick("c"))
         dlg.bind("2", lambda _e: _pick("py"))
         dlg.bind("3", lambda _e: _pick("asm"))
-        dlg.bind("4", lambda _e: _pick("sid"))
+        dlg.bind("4", lambda _e: _pick("basic"))
+        dlg.bind("5", lambda _e: _pick("sid"))
         dlg.bind("<Escape>", lambda _e: _pick(None))
 
         center_popup(dlg)
@@ -3021,10 +3055,14 @@ class C64StudioApp:
         self.last_release_zip_path: Optional[Path] = None
         self.last_sid_path: Optional[Path] = None
         self._ftp_server: Optional[C64StudioFTPServer] = None
+        self._debugger_win: Optional[DebuggerWindow] = None
+        self._branch_viewer_win: Optional[BranchViewerWindow] = None
+        self._asm_advisor_win: Optional[AsmAdvisorWindow] = None
+        self._github_sync_win: Optional[GitHubSyncWindow] = None
         self._loaded_symbols: list[DebugSymbol] = []
         self._filtered_symbols: list[DebugSymbol] = []
         self.loaded_file: Optional[Path] = None
-        self.file_mode: str = "py"  # "py", "c", "asm", or "def" for a build.py or game definition
+        self.file_mode: str = "py"  # "py", "c", "asm", "basic", or "def" for a build.py or game definition
         self.file_kind: str = ""    # see project.classify_file; "" until something is loaded
         self.binary_source: Optional[Path] = None   # the .prg behind a disassembly
         self.stage: int = 0         # how far along the sequence: 1 loaded, 2 built, 3 running
@@ -3101,9 +3139,11 @@ class C64StudioApp:
                     ("btn-new-c", "NEW .C (OSCAR64)  ", self.action_new_c_template),
                     ("btn-new-py", "NEW .PY (6502)    ", self.action_new_py_template),
                     ("btn-new-asm", "NEW .ASM      [^N]", self.action_new_asm_template),
+                    ("btn-new-basic", "NEW .BAS (BASIC)  ", self.action_new_basic_template),
                     ("btn-new-sid", "NEW .SID (MUSIC)  ", self.action_new_sid_template),
                     ("btn-save", "SAVE FILE    [⇧F1]", self.action_save_file),
                     ("btn-save-all", "SAVE ALL TABS[^⇧S]", self.action_save_all_files),
+                    ("btn-github-sync", "GITHUB UPLOAD[^⇧G]", self.action_open_github_sync),
                     ("btn-close-tab", "CLOSE TAB     [^W]", self.action_close_active_tab),
                     ("btn-export-tap", "EXPORT .TAP  [⇧F2]", self.action_export_tap),
                     ("btn-export-hyperload", "HYPERLOAD    [F12]", self.action_export_hyperload),
@@ -3120,6 +3160,9 @@ class C64StudioApp:
                 [
                     ("quick-btn-run", "▶ SEND TO C64U [F5]", self.action_send_to_c64u),
                     ("btn-build", "COMPILE & TEST [F7]", self.action_build),
+                    ("btn-ide-debugger", "STEP DEBUGGER [F9]", self.action_open_debugger),
+                    ("btn-branch-viewer", "BRANCH VIEWER[^⇧B]", self.action_open_branch_viewer),
+                    ("btn-asm-advisor", "ASM OPTIMIZER[^⇧O]", self.action_open_asm_advisor),
                     ("btn-build-options", "BUILD TARGET...    ", self.action_open_build_options),
                     ("btn-build-tap", "BUILD .TAP    [⇧F2]", lambda: self.action_build_with_format("tap")),
                     ("btn-build-hypertap", "BUILD HYPER.TAP[F12]", lambda: self.action_build_with_format("hypertap")),
@@ -3129,6 +3172,8 @@ class C64StudioApp:
                     ("btn-package-release", "PACKAGE ZIP   [REL]", self.action_package_release),
                     ("btn-compile-sid", "COMPILE .SID   [F7]", self.action_compile_sid),
                     ("btn-py-to-asm-menu", "TRANSPILE → ASM[F6]", self.action_transpile_code),
+                    ("btn-pbasic-convert", "pBASIC → BASIC V2 ", self.action_convert_pbasic_to_basic),
+                    ("btn-basic-renumber", "RENUMBER BASIC    ", self.action_renumber_basic),
                     ("btn-load-prg", "DMA LOAD RAM  [⇧F3]", self.action_load_prg_only),
                     ("btn-validation-rep", "VALID REPORT [⇧F11]", self.action_validation_report),
                 ],
@@ -3440,11 +3485,12 @@ class C64StudioApp:
         self.ribbon_right.pack(side=tk.RIGHT)
 
         def _on_lang_seg(val: str) -> None:
-            self.action_select_language(val.lower())
+            low = val.lower()
+            self.action_select_language("basic" if low == "bas" else low)
 
         self._modern_lang_seg = StudioSegmentedButton(
             self._toolbar_left,
-            values=["ASM", "C", "PY", "SID"],
+            values=["ASM", "C", "PY", "BAS", "SID"],
             default="PY",
             pill=True,
             bootstyle="primary",
@@ -3458,6 +3504,9 @@ class C64StudioApp:
             "c": SegmentItemHandle(self._modern_lang_seg, "C", lambda: self.action_select_language("c")),
             "py": SegmentItemHandle(self._modern_lang_seg, "PY", lambda: self.action_select_language("py")),
         }
+        self.btn_lang_basic = SegmentItemHandle(
+            self._modern_lang_seg, "BAS", lambda: self.action_select_language("basic")
+        )
         self.btn_lang_sid = SegmentItemHandle(
             self._modern_lang_seg, "SID", lambda: self.action_select_language("sid")
         )
@@ -3467,6 +3516,7 @@ class C64StudioApp:
             ("new", "New", "plus", "secondary-subtle-pill", self.action_new_file_dialog),
             ("load", "Open", "folder", "secondary-subtle-pill", self.action_open_file),
             ("save", "Save", "save", "secondary-subtle-pill", self.action_save_file),
+            ("github", "GitHub", "upload", "info-subtle-pill", self.action_open_github_sync),
         ):
             qb = StudioButton(
                 self._toolbar_left,
@@ -3819,6 +3869,16 @@ class C64StudioApp:
         )
         self.btn_new_py.pack(side=tk.RIGHT, padx=1)
 
+        self.btn_new_basic_hdr = StudioButton(
+            self.left_hdr_bar,
+            text="+ .BAS",
+            bootstyle="secondary-ghost-pill",
+            height=26,
+            padx=7,
+            command=self.action_new_basic_template,
+        )
+        self.btn_new_basic_hdr.pack(side=tk.RIGHT, padx=1)
+
         self.btn_new_c = StudioButton(
             self.left_hdr_bar,
             text="+ .C",
@@ -3844,7 +3904,7 @@ class C64StudioApp:
         self.find_var = tk.StringVar(master=self.root)
 
         # Right-click context menu shared across code editors
-        self._modern_editor_menu = mtk.Menu(self.root, width=210)
+        self._modern_editor_menu = mtk.Menu(self.root, width=220)
         self._modern_editor_menu.add_command(
             "Toggle Comment",
             command=lambda: self.action_toggle_asm_comment() if self._is_asm_view_active() else self.action_toggle_source_comment(),
@@ -3853,6 +3913,10 @@ class C64StudioApp:
         )
         self._modern_editor_menu.add_command("Find / Go to Line", command=self.action_focus_find, icon="search", accelerator="Ctrl+F")
         self._modern_editor_menu.add_separator()
+        self._modern_editor_menu.add_command("Step Debugger", command=self.action_open_debugger, icon="bug", accelerator="F9")
+        self._modern_editor_menu.add_command("Branch & Jump Viewer", command=self.action_open_branch_viewer, icon="layers", accelerator="Ctrl+Shift+B")
+        self._modern_editor_menu.add_command("6502 Optimization Advisor", command=self.action_open_asm_advisor, icon="zap", accelerator="Ctrl+Shift+O")
+        self._modern_editor_menu.add_separator()
         self._modern_editor_menu.add_command("Compile & Test", command=self.action_build, icon="wrench", accelerator="F7")
         self._modern_editor_menu.add_command(
             "Send to C64U (DMA)", command=self.action_send_to_c64u, icon="play", accelerator="F5", bootstyle="success"
@@ -3860,7 +3924,7 @@ class C64StudioApp:
         self._modern_editor_menu.add_separator()
         self._modern_editor_menu.add_command("Ask AI Assistant", command=self.action_focus_agy_prompt, icon="sparkles", accelerator="Shift+F12")
 
-        # View A: Source Editor (Python / C / Def)
+        # View A: Source Editor (Python / C / BASIC / Def)
         self.source_view_frame = mtk.Frame(self.editor_stack, surface_role="surface")
 
         self.py_toolbar = mtk.Frame(self.source_view_frame, surface_role="surface_alt", padx=10, pady=4)
@@ -3901,6 +3965,32 @@ class C64StudioApp:
             command=self.action_toggle_source_comment,
         )
         self.btn_py_comment.pack(side=tk.LEFT)
+
+        # Contextual BASIC V2 / pBASIC toolbar buttons (packed automatically in BASIC mode)
+        self.btn_pbasic_conv = StudioButton(
+            self.py_toolbar,
+            text="pBASIC → V2",
+            bootstyle="info-subtle-pill",
+            height=26,
+            padx=9,
+            command=self.action_convert_pbasic_to_basic,
+        )
+        self.btn_basic_renum = StudioButton(
+            self.py_toolbar,
+            text="Renumber",
+            bootstyle="secondary-subtle-pill",
+            height=26,
+            padx=9,
+            command=self.action_renumber_basic,
+        )
+        self.btn_basic_petscii = StudioButton(
+            self.py_toolbar,
+            text="{PETSCII}",
+            bootstyle="secondary-subtle-pill",
+            height=26,
+            padx=9,
+            command=self.action_open_petscii_picker,
+        )
 
         self.py_editor_container = mtk.Frame(self.source_view_frame, surface_role="surface")
         self.py_editor_container.pack(fill=tk.BOTH, expand=True)
@@ -4030,7 +4120,40 @@ class C64StudioApp:
             padx=10,
             command=self.action_toggle_asm_comment,
         )
-        self.btn_asm_comment.pack(side=tk.LEFT)
+        self.btn_asm_comment.pack(side=tk.LEFT, padx=(0, 6))
+
+        self.btn_asm_debug = StudioButton(
+            self.asm_toolbar,
+            text="Step Debug",
+            icon="bug",
+            bootstyle="info-subtle-pill",
+            height=26,
+            padx=9,
+            command=self.action_open_debugger,
+        )
+        self.btn_asm_debug.pack(side=tk.LEFT, padx=(0, 4))
+
+        self.btn_asm_branches = StudioButton(
+            self.asm_toolbar,
+            text="Branches",
+            icon="layers",
+            bootstyle="secondary-subtle-pill",
+            height=26,
+            padx=9,
+            command=self.action_open_branch_viewer,
+        )
+        self.btn_asm_branches.pack(side=tk.LEFT, padx=(0, 4))
+
+        self.btn_asm_advisor = StudioButton(
+            self.asm_toolbar,
+            text="Optimize",
+            icon="zap",
+            bootstyle="success-subtle-pill",
+            height=26,
+            padx=9,
+            command=self.action_open_asm_advisor,
+        )
+        self.btn_asm_advisor.pack(side=tk.LEFT)
 
         self.asm_body_frame = mtk.Frame(self.asm_view_frame, surface_role="surface")
         self.asm_body_frame.pack(fill=tk.BOTH, expand=True)
@@ -4776,6 +4899,17 @@ class C64StudioApp:
             lb.pack(side=tk.LEFT, padx=2)
             self.lang_buttons[lang_code] = lb
 
+        self.btn_lang_basic = tk.Button(
+            self.header_right,
+            text="BAS",
+            command=lambda: self.action_select_language("basic"),
+            relief=tk.FLAT,
+            padx=7,
+            pady=4,
+            cursor="hand2",
+        )
+        self.btn_lang_basic.pack(side=tk.LEFT, padx=2)
+
         self.btn_lang_sid = tk.Button(
             self.header_right,
             text="SID",
@@ -4961,6 +5095,7 @@ class C64StudioApp:
             ("new", "NEW", self.action_new_file_dialog, False),
             ("load", "LOAD", self.action_open_file, False),
             ("save", "SAVE", self.action_save_file, False),
+            ("github", "GITHUB", self.action_open_github_sync, False),
             ("format", "OUT: .PRG", self.action_open_build_options, False),
             ("compile", "BUILD [F7]", self.action_build, False),
             ("send", "▶ SEND C64U [F5]", self.action_send_to_c64u, True),
@@ -5138,6 +5273,17 @@ class C64StudioApp:
         )
         self.btn_new_py.pack(side=tk.RIGHT, padx=2)
 
+        self.btn_new_basic_hdr = tk.Button(
+            self.left_hdr_bar,
+            text="+ .BAS",
+            command=self.action_new_basic_template,
+            relief=tk.FLAT,
+            padx=6,
+            pady=2,
+            cursor="hand2",
+        )
+        self.btn_new_basic_hdr.pack(side=tk.RIGHT, padx=2)
+
         self.btn_new_c = tk.Button(
             self.left_hdr_bar,
             text="+ .C",
@@ -5162,7 +5308,7 @@ class C64StudioApp:
 
         self.find_var = tk.StringVar()
 
-        # --- VIEW A: Full-Screen Source Editor (Python / C / Game Dev Definitions) ---
+        # --- VIEW A: Full-Screen Source Editor (Python / C / BASIC / Game Dev Definitions) ---
         self.source_view_frame = tk.Frame(self.editor_stack, highlightthickness=1)
 
         self.py_toolbar = tk.Frame(self.source_view_frame, padx=8, pady=4)
@@ -5209,6 +5355,35 @@ class C64StudioApp:
             cursor="hand2",
         )
         self.btn_py_find_go.pack(side=tk.LEFT, padx=(0, 6))
+
+        # Contextual BASIC V2 / pBASIC toolbar buttons (packed automatically in BASIC mode)
+        self.btn_pbasic_conv = tk.Button(
+            self.py_toolbar,
+            text="pBAS→V2",
+            command=self.action_convert_pbasic_to_basic,
+            relief=tk.FLAT,
+            padx=7,
+            pady=2,
+            cursor="hand2",
+        )
+        self.btn_basic_renum = tk.Button(
+            self.py_toolbar,
+            text="RENUM",
+            command=self.action_renumber_basic,
+            relief=tk.FLAT,
+            padx=7,
+            pady=2,
+            cursor="hand2",
+        )
+        self.btn_basic_petscii = tk.Button(
+            self.py_toolbar,
+            text="{PETSCII}",
+            command=self.action_open_petscii_picker,
+            relief=tk.FLAT,
+            padx=7,
+            pady=2,
+            cursor="hand2",
+        )
 
         self.py_editor_container = tk.Frame(self.source_view_frame, highlightthickness=0)
         self.py_editor_container.pack(fill=tk.BOTH, expand=True)
@@ -5307,7 +5482,7 @@ class C64StudioApp:
             pady=2,
             cursor="hand2",
         )
-        self.btn_asm_comment.pack(side=tk.LEFT, padx=(0, 10))
+        self.btn_asm_comment.pack(side=tk.LEFT, padx=(0, 8))
 
         self.find_lbl = tk.Label(self.asm_toolbar, text="FIND:")
         self.find_lbl.pack(side=tk.LEFT, padx=(0, 6))
@@ -5332,6 +5507,39 @@ class C64StudioApp:
             cursor="hand2",
         )
         self.btn_find_go.pack(side=tk.LEFT, padx=(0, 6))
+
+        self.btn_asm_debug = tk.Button(
+            self.asm_toolbar,
+            text="DEBUG [F9]",
+            command=self.action_open_debugger,
+            relief=tk.FLAT,
+            padx=7,
+            pady=2,
+            cursor="hand2",
+        )
+        self.btn_asm_debug.pack(side=tk.LEFT, padx=(0, 4))
+
+        self.btn_asm_branches = tk.Button(
+            self.asm_toolbar,
+            text="BRANCHES",
+            command=self.action_open_branch_viewer,
+            relief=tk.FLAT,
+            padx=7,
+            pady=2,
+            cursor="hand2",
+        )
+        self.btn_asm_branches.pack(side=tk.LEFT, padx=(0, 4))
+
+        self.btn_asm_advisor = tk.Button(
+            self.asm_toolbar,
+            text="OPTIMIZE",
+            command=self.action_open_asm_advisor,
+            relief=tk.FLAT,
+            padx=7,
+            pady=2,
+            cursor="hand2",
+        )
+        self.btn_asm_advisor.pack(side=tk.LEFT)
 
         self.asm_body_frame = tk.Frame(self.asm_view_frame)
         self.asm_body_frame.pack(fill=tk.BOTH, expand=True)
@@ -6665,12 +6873,13 @@ class C64StudioApp:
             self.btn_py_to_asm,
             self.btn_new_sid_hdr,
             self.btn_new_asm_hdr,
+            self.btn_new_basic_hdr,
             self.btn_new_c,
             self.btn_new_py,
         ):
             lbtn.configure(font=f_btn, bg=str(t["button_bg"]), fg=str(t["button_fg"]))
 
-        for pbtn in (self.btn_py_comment, self.btn_py_find_go):
+        for pbtn in (self.btn_py_comment, self.btn_py_find_go, self.btn_pbasic_conv, self.btn_basic_renum, self.btn_basic_petscii):
             pbtn.configure(font=f_btn, bg=str(t["panel_bg"]), fg=str(t["accent_bright"]))
         self.py_find_lbl.configure(font=f_small, bg=str(t["gutter_bg"]), fg=str(t["ink"]))
         self.py_find_entry.configure(
@@ -6707,7 +6916,14 @@ class C64StudioApp:
         self.mode_badge_lbl.configure(font=f_small, bg=str(t["paper"]), fg=str(t["accent"]))
         self.btn_back_to_source.configure(font=f_btn, bg=str(t["accent"]), fg="#000000")
         self.btn_promote_asm.configure(font=f_btn, bg=str(t["success"]), fg="#000000")
-        for btn in (self.btn_asm_comment, self.btn_find_go, self.btn_toggle_labels):
+        for btn in (
+            self.btn_asm_comment,
+            self.btn_find_go,
+            self.btn_toggle_labels,
+            self.btn_asm_debug,
+            self.btn_asm_branches,
+            self.btn_asm_advisor,
+        ):
             btn.configure(font=f_btn, bg=str(t["panel_bg"]), fg=str(t["accent_bright"]))
 
         self.log_title_lbl.configure(font=f_hdr, bg=str(t["panel_bg"]), fg=str(t["accent"]), padx=4, pady=2)
@@ -7015,6 +7231,18 @@ class C64StudioApp:
             self.asm_view_frame.pack_forget()
             if self.source_view_frame.winfo_manager() != "pack":
                 self.source_view_frame.pack(fill=tk.BOTH, expand=True)
+            is_basic = self.file_mode == "basic"
+            for b_btn in (
+                getattr(self, "btn_pbasic_conv", None),
+                getattr(self, "btn_basic_renum", None),
+                getattr(self, "btn_basic_petscii", None),
+            ):
+                if b_btn is not None:
+                    if is_basic:
+                        if b_btn.winfo_manager() != "pack":
+                            b_btn.pack(side=tk.LEFT, padx=(4, 0))
+                    else:
+                        b_btn.pack_forget()
 
         # Sync the Show/Hide ASM toggle buttons in both the workspace bar and top header
         if self.file_mode == "asm":
@@ -7022,7 +7250,10 @@ class C64StudioApp:
             top_lbl = "* 6502 ASM (^E)"
             is_toggled = True
         elif self.asm_focus_mode:
-            back_lang = "C" if self.file_mode == "c" else ("DEF" if self.file_mode == "def" else "PYTHON")
+            back_lang = (
+                "C" if self.file_mode == "c"
+                else ("BASIC" if self.file_mode == "basic" else ("DEF" if self.file_mode == "def" else "PYTHON"))
+            )
             show_lbl = f"HIDE ASM → {back_lang} [^E]"
             top_lbl = "HIDE ASM (^E)"
             is_toggled = True
@@ -7057,6 +7288,8 @@ class C64StudioApp:
                 tab1_lbl = "1:ASM VIEW"
             elif self.file_mode == "c":
                 tab1_lbl = "1:EDITOR [C]"
+            elif self.file_mode == "basic":
+                tab1_lbl = "1:EDITOR [BAS]"
             elif self.file_kind == "build":
                 tab1_lbl = "1:EDITOR [BUILD.PY]"
             elif self.file_mode == "def":
@@ -7291,7 +7524,7 @@ class C64StudioApp:
         import bisect
 
         text = self.py_text.get("1.0", "end-1c")
-        for tag in ("opcode", "directive", "number", "hardware", "string", "comment"):
+        for tag in ("opcode", "directive", "number", "label", "hardware", "string", "comment"):
             self.py_text.tag_remove(tag, "1.0", tk.END)
 
         if text:
@@ -7305,8 +7538,8 @@ class C64StudioApp:
                 col = pos - line_starts[ln - 1]
                 return f"{ln}.{col}"
 
-            syntax_rules = (
-                (
+            if self.file_mode == "c":
+                syntax_rules = (
                     (C_KEYWORDS_PATTERN, "opcode"),
                     (C_PREPROC_PATTERN, "directive"),
                     (ASM_HEX_PATTERN, "number"),
@@ -7314,15 +7547,23 @@ class C64StudioApp:
                     (STRING_PATTERN, "string"),
                     (C_COMMENT_PATTERN, "comment"),
                 )
-                if self.file_mode == "c"
-                else (
+            elif self.file_mode == "basic":
+                syntax_rules = (
+                    (BASIC_KEYWORDS_PATTERN, "opcode"),
+                    (BASIC_LINENO_PATTERN, "number"),
+                    (BASIC_LABEL_PATTERN, "label"),
+                    (STRING_PATTERN, "string"),
+                    (BASIC_PETSCII_PATTERN, "hardware"),
+                    (BASIC_COMMENT_PATTERN, "comment"),
+                )
+            else:
+                syntax_rules = (
                     (PY_KEYWORDS_PATTERN, "opcode"),
                     (PY_INTRINSICS_PATTERN, "directive"),
                     (ASM_HEX_PATTERN, "number"),
                     (STRING_PATTERN, "string"),
                     (PY_COMMENT_PATTERN, "comment"),
                 )
-            )
             for pattern, tag in syntax_rules:
                 spans: list[str] = []
                 for m in pattern.finditer(text):
@@ -7451,8 +7692,8 @@ class C64StudioApp:
             self.notify(f'"{query}" NOT FOUND IN EDITOR', severity="warning")
 
     def action_toggle_source_comment(self) -> str:
-        """Toggle `# ` (Python) or `// ` (C) comment prefix on selected lines in the source editor."""
-        prefix = "//" if self.file_mode == "c" else "#"
+        """Toggle `# ` (Python) or `// ` (C / pBASIC) comment prefix on selected lines in the source editor."""
+        prefix = "//" if self.file_mode in ("c", "basic") else "#"
         try:
             start_ln = int(self.py_text.index("sel.first").split(".")[0])
             end_ln = int(self.py_text.index("sel.last").split(".")[0])
@@ -7568,6 +7809,105 @@ class C64StudioApp:
         self._write_log("✓ Created new MOS 6581/8580 PSID v2 (.SID) music driver template in editor.")
         self.notify("NEW C64 .SID MUSIC TEMPLATE READY")
 
+    def action_new_basic_template(self) -> None:
+        """Switch to Commodore BASIC V2 / line-number-free pBASIC mode and load starter template."""
+        tab = self._open_or_reuse_untitled_tab("untitled.bas")
+        self._begin_load("basic", None)
+        self.file_mode = "basic"
+        self.asm_focus_mode = False
+        self.agy_lang_var.set("basic")
+        self._set_python_text(NEW_BASIC_TEMPLATE)
+        self._set_asm_text("")
+        self.last_asm = ""
+        tab.title_hint = "untitled.bas"
+        self._mark_editor_synced()
+        self.switch_tab("tab-asm")
+        self._update_mode_badge()
+        self._write_log("✓ Created new Commodore BASIC V2 / pBASIC (.BAS) template in editor.")
+        self.notify("NEW C64 BASIC V2 / pBASIC TEMPLATE READY")
+
+    def action_convert_pbasic_to_basic(self) -> bool:
+        """Convert line-number-free pBASIC in the editor into numbered Commodore BASIC V2."""
+        if self.file_mode != "basic":
+            self.notify("SWITCH TO BAS MODE FIRST TO CONVERT pBASIC", severity="warning")
+            return False
+        src = self.py_text.get("1.0", "end-1c")
+        if not src.strip():
+            self.notify("BASIC EDITOR IS EMPTY", severity="warning")
+            return False
+        numbered, labels, _src_map, warns, errs = preprocess_pbasic(src, start_line=10, step=10)
+        if errs:
+            err_txt = "\n".join(errs)
+            self._write_log(f"✖ pBASIC conversion error:\n{err_txt}")
+            self.notify(f"pBASIC ERROR: {errs[0]}", severity="error")
+            return False
+        self._set_python_text(numbered)
+        self._highlight_py_editor()
+        self._write_log(f"✓ Converted pBASIC -> BASIC V2 ({len(numbered.splitlines())} lines, {len(labels)} label(s) resolved).")
+        for w in warns:
+            self._write_log(f"  ! {w}")
+        self.notify(f"pBASIC → BASIC V2 OK ({len(labels)} LABELS RESOLVED)")
+        return True
+
+    def action_renumber_basic(self, start_line: int = 10, step: int = 10) -> bool:
+        """Renumber BASIC V2 lines (10, 20, 30...) and update all GOTO/GOSUB/THEN/ON targets."""
+        if self.file_mode != "basic":
+            self.notify("SWITCH TO BAS MODE FIRST TO RENUMBER BASIC", severity="warning")
+            return False
+        src = self.py_text.get("1.0", "end-1c")
+        if not src.strip():
+            self.notify("BASIC EDITOR IS EMPTY", severity="warning")
+            return False
+        if is_pbasic_source(src):
+            return self.action_convert_pbasic_to_basic()
+        renum, mapping, warns = renumber_basic(src, start_line=start_line, step=step)
+        self._set_python_text(renum)
+        self._highlight_py_editor()
+        self._write_log(f"✓ Renumbered {len(mapping)} BASIC V2 line(s) starting at {start_line} (step {step}).")
+        for w in warns:
+            self._write_log(f"  ! {w}")
+        self.notify(f"RENUMBERED {len(mapping)} BASIC LINES ({start_line}, +{step})")
+        return True
+
+    def action_open_petscii_picker(self) -> tk.Toplevel:
+        """Open the PETSCII control & color tag inserter modal for the BASIC editor."""
+        def _insert_tag(tag: str) -> None:
+            self.py_text.insert(tk.INSERT, tag)
+            self._highlight_py_editor()
+            self.py_text.focus_set()
+
+        modal = PetsciiPickerModal()
+        self._last_petscii_modal = modal
+        return modal.show_tk(self, _insert_tag)
+
+    def action_open_debugger(self, prg_path: Optional[Path] = None) -> tk.Toplevel:
+        """Open the interactive In-IDE 6502/6510 Step Debugger window."""
+        if self._debugger_win is None:
+            self._debugger_win = DebuggerWindow(self)
+        return self._debugger_win.show(prg_path=prg_path)
+
+    def action_open_branch_viewer(self) -> tk.Toplevel:
+        """Open the visual 6502 Branch & Jump Control-Flow Viewer window."""
+        if self.file_mode == "py" and not self.asm_text.get("1.0", "end-1c").strip():
+            self.action_transpile_code(silent=True)
+        if self._branch_viewer_win is None:
+            self._branch_viewer_win = BranchViewerWindow(self)
+        return self._branch_viewer_win.show()
+
+    def action_open_asm_advisor(self) -> tk.Toplevel:
+        """Open the 6502 Assembly Speed & Size Optimization Advisor window."""
+        if self.file_mode == "py" and not self.asm_text.get("1.0", "end-1c").strip():
+            self.action_transpile_code(silent=True)
+        if self._asm_advisor_win is None:
+            self._asm_advisor_win = AsmAdvisorWindow(self)
+        return self._asm_advisor_win.show()
+
+    def action_open_github_sync(self, folder: Optional[Path] = None) -> tk.Toplevel:
+        """Open the user-friendly GitHub Sync & Upload Assistant window."""
+        if self._github_sync_win is None:
+            self._github_sync_win = GitHubSyncWindow(self)
+        return self._github_sync_win.show(folder=folder)
+
     def action_new_file_dialog(self) -> None:
         """Open the New File modal so the user can choose C, Python, 6502 ASM, or SID."""
         modal = NewFileModal()
@@ -7657,9 +7997,11 @@ class C64StudioApp:
         self.notify("EDITING CONVERTED 6502 .ASM DIRECTLY")
 
     def action_select_language(self, lang: str) -> None:
-        """Switch active C64 Studio single-screen editor language between 'asm', 'c', 'py', and 'sid'."""
+        """Switch active C64 Studio single-screen editor language between 'asm', 'c', 'py', 'basic', and 'sid'."""
         norm = lang.lower().strip()
-        if norm not in {"asm", "c", "py", "sid"}:
+        if norm in ("bas", "pbasic"):
+            norm = "basic"
+        if norm not in {"asm", "c", "py", "basic", "sid"}:
             return
         if norm == "sid":
             curr_asm = self.asm_text.get("1.0", "end-1c")
@@ -7712,10 +8054,38 @@ class C64StudioApp:
                 self._sync_active_tab_from_widgets()
             self.switch_tab("tab-asm")
             self.asm_text.focus_set()
+        elif norm == "basic":
+            curr_lhs = self.py_text.get("1.0", "end-1c").strip()
+            looks_other = (
+                not curr_lhs
+                or "#include" in curr_lhs
+                or "border_color(" in curr_lhs
+                or "while True:" in curr_lhs
+            )
+            if looks_other:
+                tab = self._open_or_reuse_untitled_tab("untitled.bas")
+                self._begin_load("basic", None)
+                self.file_mode = "basic"
+                self.asm_focus_mode = False
+                self.agy_lang_var.set("basic")
+                self._set_python_text(NEW_BASIC_TEMPLATE)
+                self._set_asm_text("")
+                self.last_asm = ""
+                tab.title_hint = "untitled.bas"
+                self._mark_editor_synced()
+            else:
+                self.file_mode = "basic"
+                self.file_kind = "basic"
+                self.asm_focus_mode = False
+                self.agy_lang_var.set("basic")
+                self._highlight_py_editor()
+                self._sync_active_tab_from_widgets()
+            self.switch_tab("tab-asm")
+            self.py_text.focus_set()
         else:
             curr_lhs = self.py_text.get("1.0", "end-1c").strip()
             if norm == "c":
-                if not curr_lhs or "border_color(" in curr_lhs or "while True:" in curr_lhs:
+                if not curr_lhs or "border_color(" in curr_lhs or "while True:" in curr_lhs or "PRINT " in curr_lhs.upper():
                     tab = self._open_or_reuse_untitled_tab("untitled.c")
                     self._begin_load("c", None)
                     self.file_mode = "c"
@@ -7734,7 +8104,7 @@ class C64StudioApp:
                     self._highlight_py_editor()
                     self._sync_active_tab_from_widgets()
             else:
-                if not curr_lhs or "#include" in curr_lhs:
+                if not curr_lhs or "#include" in curr_lhs or "PRINT " in curr_lhs.upper():
                     tab = self._open_or_reuse_untitled_tab("untitled.py")
                     self._begin_load("python", None)
                     self.file_mode = "py"
@@ -7758,9 +8128,12 @@ class C64StudioApp:
         self.notify(f"C64 STUDIO LANGUAGE MODE: {norm.upper()}")
 
     def _on_left_build_clicked(self) -> None:
-        """Convert Python/C to 6502 ASM (or run build.py / test-compile SID) and toggle ASM view when applicable."""
+        """Convert Python/C/BASIC (or run build.py / test-compile SID) and toggle ASM view when applicable."""
         if self.file_kind == "sid":
             self.action_compile_sid()
+            return
+        if self.file_mode == "basic":
+            self.action_build()
             return
         if self.file_mode == "def" or (self.loaded_file and self.loaded_file.name.lower() == "build.py"):
             self.action_build()
@@ -7791,9 +8164,12 @@ class C64StudioApp:
 
     def _update_language_button_styles(self) -> None:
         is_sid = self.file_kind in ("sid", "song")
+        is_basic = self.file_mode == "basic"
         if self.is_modern_ui() and self._modern_lang_seg is not None:
             if is_sid:
                 lbl = "SID"
+            elif is_basic:
+                lbl = "BAS"
             elif self.file_mode == "asm":
                 lbl = "ASM"
             elif self.file_mode == "c":
@@ -7811,6 +8187,12 @@ class C64StudioApp:
                 font=(font_fam, 8, "bold"),
                 bg=str(t["button_active_bg"]) if is_act else str(t["panel_bg"]),
                 fg=str(t["button_active_fg"]) if is_act else str(t["panel_fg"]),
+            )
+        if hasattr(self, "btn_lang_basic"):
+            self.btn_lang_basic.configure(
+                font=(font_fam, 8, "bold"),
+                bg=str(t["button_active_bg"]) if is_basic else str(t["panel_bg"]),
+                fg=str(t["button_active_fg"]) if is_basic else str(t["panel_fg"]),
             )
         if hasattr(self, "btn_lang_sid"):
             self.btn_lang_sid.configure(
@@ -7878,6 +8260,8 @@ class C64StudioApp:
                 fname = f"UNTITLED.SID{dirty_suffix}"
             elif self.file_mode == "asm":
                 fname = f"UNTITLED.ASM{dirty_suffix}"
+            elif self.file_mode == "basic":
+                fname = f"UNTITLED.BAS{dirty_suffix}"
             elif self.file_mode == "c":
                 fname = f"UNTITLED.C{dirty_suffix}"
             else:
@@ -7893,14 +8277,16 @@ class C64StudioApp:
             hdr_txt = f"SID MUSIC SOURCE (MOS 6581/8580 PSID)  //  {fname.upper()}"
         elif self.file_mode == "asm":
             hdr_txt = f"6502 ASSEMBLY (KICKASSEMBLER V5.X)  //  {fname.upper()}"
+        elif self.file_mode == "basic" and not self.asm_focus_mode:
+            hdr_txt = f"COMMODORE BASIC V2 / pBASIC  //  {fname.upper()}"
         elif self.asm_focus_mode:
-            src_name = "C / OSCAR64" if self.file_mode == "c" else "PYTHON"
+            src_name = "C / OSCAR64" if self.file_mode == "c" else ("BASIC" if self.file_mode == "basic" else "PYTHON")
             hdr_txt = f"GENERATED 6502 ASSEMBLY ({src_name})  //  {fname.upper()}"
         elif self.file_mode == "def":
             title = KIND_LABELS.get(self.file_kind, KIND_LABELS["python"])
             hdr_txt = f"{title}  //  {fname.upper()}"
         else:
-            default_kind = "c" if self.file_mode == "c" else "python"
+            default_kind = "c" if self.file_mode == "c" else ("basic" if self.file_mode == "basic" else "python")
             title = KIND_LABELS.get(self.file_kind, KIND_LABELS[default_kind])
             hdr_txt = f"{title}  //  {fname.upper()}" if fname != "NOTHING LOADED" else title
         self.left_title_lbl.configure(text=hdr_txt)
@@ -7910,6 +8296,9 @@ class C64StudioApp:
             conv_state = tk.NORMAL
         elif self.file_kind == "build" or (self.loaded_file and self.loaded_file.name.lower() == "build.py"):
             conv_lbl = "▶ RUN BUILD.PY [F7]"
+            conv_state = tk.NORMAL
+        elif self.file_mode == "basic":
+            conv_lbl = "BASIC → .PRG [F7]"
             conv_state = tk.NORMAL
         elif self.file_mode == "def":
             conv_lbl = "BUILD ASSET [F7]"
@@ -7925,7 +8314,7 @@ class C64StudioApp:
             conv_state = tk.DISABLED
         self.btn_py_to_asm.configure(text=conv_lbl, state=conv_state)
 
-        if hasattr(self, "agy_lang_var") and self.file_mode in ("asm", "c", "py", "def"):
+        if hasattr(self, "agy_lang_var") and self.file_mode in ("asm", "c", "py", "basic", "def"):
             self.agy_lang_var.set(self.file_mode)
         if hasattr(self, "lang_buttons"):
             self._update_language_button_styles()
@@ -8195,6 +8584,7 @@ class C64StudioApp:
         self.root.bind("<F6>", lambda _e: self.action_transpile_code())
         self.root.bind("<F7>", lambda _e: self.action_build())
         self.root.bind("<F8>", lambda _e: self.action_reset_c64u())
+        self.root.bind("<F9>", lambda _e: self.action_open_debugger())
         self.root.bind("<F10>", lambda _e: self.action_focus_menu())
         self.root.bind("<F11>", lambda _e: self.action_toggle_fullscreen())
         self.root.bind("<F12>", lambda _e: self.action_export_hyperload())
@@ -8219,6 +8609,12 @@ class C64StudioApp:
         self.root.bind("<Control-k>", lambda _e: self.action_open_agy_setup())
         self.root.bind("<Control-Shift-P>", lambda _e: self.action_open_command_palette())
         self.root.bind("<Control-Shift-p>", lambda _e: self.action_open_command_palette())
+        self.root.bind("<Control-Shift-B>", lambda _e: self.action_open_branch_viewer())
+        self.root.bind("<Control-Shift-b>", lambda _e: self.action_open_branch_viewer())
+        self.root.bind("<Control-Shift-O>", lambda _e: self.action_open_asm_advisor())
+        self.root.bind("<Control-Shift-o>", lambda _e: self.action_open_asm_advisor())
+        self.root.bind("<Control-Shift-G>", lambda _e: self.action_open_github_sync())
+        self.root.bind("<Control-Shift-g>", lambda _e: self.action_open_github_sync())
         self.root.bind("<Control-comma>", lambda _e: self.action_open_settings())
         self.root.bind("<Alt-a>", lambda _e: self.action_focus_agy_prompt())
         self.root.bind("<Control-p>", lambda _e: self.action_play_sid())
@@ -8953,7 +9349,10 @@ class C64StudioApp:
         if tab.loaded_file is None:
             fd_mod = _tui_attr("filedialog", filedialog)
             target_dir_fn = _tui_attr("default_target_dir", default_target_dir)
-            ext = ".asm" if tab.file_mode == "asm" else (".c" if tab.file_mode == "c" else ".py")
+            ext = (
+                ".asm" if tab.file_mode == "asm"
+                else (".c" if tab.file_mode == "c" else (".bas" if tab.file_mode == "basic" else ".py"))
+            )
             init_name = tab.base_name()
             if not Path(init_name).suffix:
                 init_name = f"{init_name}{ext}"
@@ -9068,7 +9467,7 @@ class C64StudioApp:
         cur = self._editor_text()
         if not cur.strip():
             return False
-        if cur in (NEW_ASM_TEMPLATE, NEW_C_TEMPLATE, NEW_PY_TEMPLATE, NEW_SID_TEMPLATE):
+        if cur in (NEW_ASM_TEMPLATE, NEW_C_TEMPLATE, NEW_PY_TEMPLATE, NEW_BASIC_TEMPLATE, NEW_SID_TEMPLATE):
             return False
         return cur != self._last_synced_editor_text
 
@@ -9466,9 +9865,35 @@ class C64StudioApp:
         *,
         package_extra: bool = True,
     ) -> None:
-        """Assemble or compile the loaded program (Oscar64/CC65 for C, KickAssembler for ASM/Python)."""
+        """Assemble or compile the loaded program (BASIC V2/pBASIC, Oscar64/CC65 for C, KickAssembler for ASM/Python)."""
         self._last_compile_error = None
         active_dirty = self._is_editor_dirty()
+        if self.file_mode == "basic":
+            self._pulse_raster_border("COMPILING BASIC V2 / pBASIC → $0801 PRG", 450)
+            bas_source = self.py_text.get("1.0", "end-1c")
+            if not bas_source.strip():
+                self.notify("NO BASIC / pBASIC SOURCE TO COMPILE", severity="warning")
+                return
+            out_prg = self.loaded_file.with_suffix(".prg").resolve() if self.loaded_file else Path("./output.prg").resolve()
+            bas_res = compile_basic(bas_source, auto_pbasic=True)
+            if bas_res.success:
+                out_prg.parent.mkdir(parents=True, exist_ok=True)
+                out_prg.write_bytes(bas_res.prg_bytes)
+                self.last_prg_path = out_prg
+                self._write_log(f"✓ {bas_res.summary()} -> {out_prg.name}")
+                for w in bas_res.warnings:
+                    self._write_log(f"  ! {w}")
+                self.notify(f"BASIC BUILD OK: {out_prg.name} ({bas_res.byte_size} BYTES // {bas_res.line_count} LINES)")
+                if package_extra:
+                    self._package_built_prg(out_prg)
+                self._set_stage(2)
+                if on_done:
+                    on_done(out_prg)
+            else:
+                err_txt = "\n".join(bas_res.errors) or "BASIC V2 / pBASIC compilation failed."
+                self._handle_compile_failure("BASIC V2 / pBASIC COMPILE", err_txt, "basic")
+            return
+
         if self.file_mode == "c":
             self._pulse_raster_border("COMPILING C/C++ → PRG BINARY", 450)
             c_source = self.py_text.get("1.0", "end-1c").strip()
@@ -9710,7 +10135,7 @@ class C64StudioApp:
         self._pulse_raster_border(f'LOADING "{path.name.upper()}",8,1', 420)
         kind = classify_file(path)
 
-        if kind not in ("build", *DEFINITION_KINDS, "c", "python", "asm", "sid", "d64", "tap", "prg", "bin"):
+        if kind not in ("build", *DEFINITION_KINDS, "c", "python", "asm", "basic", "sid", "d64", "tap", "prg", "bin"):
             self.notify(f"CANNOT LOAD {path.suffix.upper()} FILES", severity="warning")
             return
 
@@ -9770,6 +10195,21 @@ class C64StudioApp:
             self.switch_tab("tab-asm")
             self._write_log(f"✓ Loaded C/C++ source (Oscar64/CC65): {path.name} ({path.stat().st_size} bytes)")
             self.notify(f'LOADED "{path.name.upper()}" (C/OSCAR64 MODE)')
+
+        elif kind == "basic":
+            bas_content = path.read_text(encoding="utf-8")
+            self._begin_load(kind, path)
+            self.file_mode = "basic"
+            self.asm_focus_mode = False
+            self.agy_lang_var.set("basic")
+            self._set_python_text(bas_content)
+            self._set_asm_text("")
+            self.last_asm = ""
+            self._mark_editor_synced()
+            self.switch_tab("tab-asm")
+            dialect = "pBASIC" if is_pbasic_source(bas_content) else "BASIC V2"
+            self._write_log(f"✓ Loaded Commodore {dialect} source: {path.name} ({path.stat().st_size} bytes)")
+            self.notify(f'LOADED "{path.name.upper()}" ({dialect} MODE)')
 
         elif kind == "python":
             py_content = path.read_text(encoding="utf-8")
