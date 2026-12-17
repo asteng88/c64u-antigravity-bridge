@@ -1075,6 +1075,7 @@ class AgyCliConnector:
         on_status: Optional[Callable[[str], None]] = None,
         on_file_write: Optional[Callable[[Path, Optional[str]], None]] = None,
         on_file_edit_start: Optional[Callable[[Path], None]] = None,
+        raw_prompt: bool = False,
     ) -> AgyPromptResult:
         """
         Execute a prompt via `agy` or `claude` (`--output-format stream-json -p`) in the workspace,
@@ -1100,12 +1101,16 @@ class AgyCliConnector:
                 ),
             )
 
-        full_prompt = build_c64_prompt(
-            user_prompt=prompt,
-            language_mode=language_mode,
-            current_code=current_code,
-            active_file=active_file,
-            include_code_context=include_code_context,
+        full_prompt = (
+            prompt
+            if raw_prompt
+            else build_c64_prompt(
+                user_prompt=prompt,
+                language_mode=language_mode,
+                current_code=current_code,
+                active_file=active_file,
+                include_code_context=include_code_context,
+            )
         )
 
         eff = infer_effort_from_model(model) or effort.strip()

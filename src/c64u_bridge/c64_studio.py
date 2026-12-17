@@ -3773,6 +3773,10 @@ class C64StudioApp:
             surface_role="bg",
             on_tab_change=_on_nb_tab_changed,
         )
+        # Hide the redundant horizontal tab bar in Modern Mode — the left Workspace sidebar
+        # already provides navigation for all 6 panes, freeing vertical screen real estate.
+        if hasattr(self._modern_notebook, "_tab_bar"):
+            self._modern_notebook._tab_bar.pack_forget()
         self._modern_notebook.pack(fill=tk.BOTH, expand=True)
         self.tab_stack = self._modern_notebook._content_frame
 
@@ -11707,8 +11711,7 @@ class C64StudioApp:
             initial_tab=initial_tab,
         )
         self._sprite_studio_window = studio_win
-        dlg = studio_win.show()
-        center_popup(dlg)
+        studio_win.show()
         self._write_log("✓ Opened native Python Commodore 64 Sprite & Animation Studio.")
         self.notify("OPENED SPRITE & ANIMATION STUDIO")
 

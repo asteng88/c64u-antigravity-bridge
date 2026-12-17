@@ -7,21 +7,21 @@ Smooth Sprite Animation Generator:
    - `rotate_bank`: Clean pixel-art banking tilt / directional rotation
    - `pulse_breathe`: Breathing chest/silhouette expansion + energy pulse
    - `explode_dissolve`: Radial velocity scatter + heat-palette progression
-3. AI-Powered Frame Synthesis (via Gemini API when `GEMINI_API_KEY` is configured,
-   automatically piped through De-Fading + CIELAB Hardware Palette Quantization).
+3. AI-Powered Sprite & Animation Frame Synthesis via C64U Studio's connected AGY / Claude
+   CLI engine (`AgyCLIConnector`), generating crisp hardware-accurate C64 pixel grids (or
+   importing generated PNG sheets via De-Fading + CIELAB C64 Quantization), with automatic
+   fallback to the deterministic procedural pixel-art motion engine.
 """
 
 from __future__ import annotations
 
-import io
-import math
-import os
-import urllib.error
-import urllib.request
 import json
-from typing import Any, Dict, List, Optional, Tuple
+import math
+import re
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from .sprite import MultiPlatformSpriteFrame
+from .sprite import C64_PALETTE, MultiPlatformSpriteFrame
 from .sprite_import import import_image_to_frames
 
 
@@ -436,96 +436,366 @@ def _gen_explode_dissolve(
 
 
 # =============================================================================
-# 3. AI-Prompted Animation Frame Synthesis (Gemini API + Auto-Quantization)
+# 3. AI-Powered Sprite & Animation Synthesis (via C64U Studio's AGY / Claude Engine)
 # =============================================================================
+
+_ASCII_TO_SLOT: Dict[str, int] = {
+    ".": 0,
+    "0": 0,
+    " ": 0,
+    "_": 0,
+    "1": 1,
+    "K": 1,
+    "k": 1,
+    "#": 1,
+    "2": 2,
+    "F": 2,
+    "f": 2,
+    "3": 3,
+    "G": 3,
+    "g": 3,
+    "4": 4,
+    "O": 4,
+    "o": 4,
+}
+
+
+def _frame_to_ascii_rows(frame: MultiPlatformSpriteFrame) -> List[str]:
+    """Encode a C64 sprite frame to clean ASCII rows (`.` `1` `2` `3` `4`)."""
+    cmap = {0: ".", 1: "1", 2: "2", 3: "3", 4: "4"}
+    step = frame.step_x
+    rows: List[str] = []
+    for y in range(frame.height):
+        rows.append("".join(cmap.get(frame.get_pixel(x, y), "1") for x in range(0, frame.width, step)))
+    return rows
+
+
+def build_agy_sprite_prompt(
+    base_frame: MultiPlatformSpriteFrame,
+    prompt: str,
+    num_frames: int = 4,
+    *,
+    from_scratch: bool = False,
+) -> str:
+    """
+    Build a concise, hardware-strict prompt for C64U Studio's AGY / Claude CLI engine to
+    generate crisp Commodore 64 sprite pixel art or multi-frame animation sequences as JSON.
+    """
+    step = base_frame.step_x
+    logical_w = max(1, base_frame.width // step)
+    h = base_frame.height
+    mode = base_frame.mode
+    pal_legend = ", ".join(f"{c['id']}={c['name']}" for c in C64_PALETTE)
+
+    if mode == "hires":
+        slot_desc = (
+            "Mode: C64 Hi-Res (1bpp). Each row has EXACTLY "
+            f"{logical_w} chars using ONLY '.' (transparent) and '1' (foreground sprite color).\n"
+            "color_slots: [bg_id, main_color_id] (2 integers from 0..15)."
+        )
+    elif mode == "overlay":
+        slot_desc = (
+            "Mode: C64 Overlay (Multicolor + Hi-Res outline). Each row has EXACTLY "
+            f"{logical_w} chars using ONLY '.' (0=transparent), '1' (MC1 $D025), '2' (Main $D027), "
+            "'3' (MC2 $D026), '4' (Hi-Res Outline $D028).\n"
+            "color_slots: [bg_id, mc1_id, main_id, mc2_id, outline_id] (5 integers from 0..15)."
+        )
+    else:
+        slot_desc = (
+            "Mode: C64 Multicolor (2bpp double-wide pixels). Each row has EXACTLY "
+            f"{logical_w} chars using ONLY '.' (0=transparent), '1' (MC1 $D025), '2' (Main $D027), "
+            "'3' (MC2 $D026).\n"
+            "color_slots: [bg_id, mc1_id, main_id, mc2_id] (4 integers from 0..15)."
+        )
+
+    parts = [
+        "You are a master Commodore 64 VIC-II pixel artist.",
+        "Do NOT create, edit, or read any workspace files and do NOT run shell commands.",
+        "Respond ONLY with a single fenced ```json code block matching the schema below.",
+        "",
+        f"Hardware Palette IDs (0..15): {pal_legend}",
+        slot_desc,
+        f"Grid dimensions: EXACTLY {h} rows per frame, EXACTLY {logical_w} characters per row.",
+        f"Frame count: EXACTLY {num_frames} frame(s).",
+    ]
+
+    if from_scratch:
+        parts.extend([
+            "",
+            "TASK: Design a brand-new, crisp, iconic Commodore 64 pixel-art sprite"
+            + (f" animated over {num_frames} smooth frames" if num_frames > 1 else "")
+            + f" for: {prompt}",
+            "Pick an authentic, high-contrast C64 color_slots palette (keep slot 0 = 0 Black transparent).",
+            "Center the silhouette cleanly inside the grid with readable retro shapes and shading.",
+        ])
+    else:
+        base_rows = _frame_to_ascii_rows(base_frame)
+        parts.extend([
+            "",
+            f"TASK: Generate a smooth {num_frames}-frame C64 sprite animation continuing/evolving the reference sprite below for: {prompt}",
+            f"Keep the reference sprite's silhouette, proportions, and color_slots ({list(base_frame.color_slots)}) consistent across all {num_frames} frames.",
+            "Frame 0 should start from or closely match the reference pose, and subsequent frames should animate smoothly and loop cleanly.",
+            "",
+            "Reference sprite rows:",
+            json.dumps(base_rows, indent=2),
+        ])
+
+    parts.extend([
+        "",
+        "Required JSON output format (no extra commentary outside the code block):",
+        "```json",
+        "{",
+        '  "name": "short_snake_name",',
+        f'  "color_slots": {list(base_frame.color_slots)},',
+        '  "frames": [',
+        '    {"name": "frame_0", "rows": ["' + "." * logical_w + '", "... (' + str(h) + ' rows total)"]},',
+        "    ...",
+        "  ]",
+        "}",
+        "```",
+    ])
+    return "\n".join(parts)
+
+
+def _decode_ascii_rows_to_frame(
+    rows: Sequence[str],
+    base_frame: MultiPlatformSpriteFrame,
+    *,
+    color_slots: Optional[Sequence[int]] = None,
+    name: str = "frame_0",
+) -> MultiPlatformSpriteFrame:
+    """Decode ASCII grid rows into a strictly hardware-legal C64 MultiPlatformSpriteFrame."""
+    step = base_frame.step_x
+    logical_w = max(1, base_frame.width // step)
+    max_slot = 1 if base_frame.mode == "hires" else (4 if base_frame.mode == "overlay" else 3)
+
+    if color_slots is not None and len(color_slots) >= 2:
+        clean_slots = [int(c) & 0x0F for c in color_slots]
+        while len(clean_slots) < len(base_frame.color_slots):
+            clean_slots.append(base_frame.color_slots[len(clean_slots)])
+    else:
+        clean_slots = list(base_frame.color_slots)
+
+    frame = MultiPlatformSpriteFrame(
+        platform="c64",
+        mode=base_frame.mode,
+        width=base_frame.width,
+        height=base_frame.height,
+        name=name,
+        color_slots=clean_slots,
+    )
+    for y in range(min(frame.height, len(rows))):
+        row_s = str(rows[y])
+        for lx in range(min(logical_w, len(row_s))):
+            val = _ASCII_TO_SLOT.get(row_s[lx], 0)
+            if val > max_slot:
+                val = 1 if max_slot == 1 else (val % max_slot) + 1
+            if val > 0:
+                frame.set_pixel(lx * step, y, val)
+    return frame
+
+
+def _extract_json_candidates(text: str) -> List[str]:
+    """Extract fenced JSON blocks or balanced JSON objects from LLM output."""
+    candidates: List[str] = []
+    for m in re.finditer(r"```(?:json)?\s*([\s\S]*?)```", text, re.IGNORECASE):
+        body = m.group(1).strip()
+        if body.startswith("{") or body.startswith("["):
+            candidates.append(body)
+    first_brace = text.find("{")
+    last_brace = text.rfind("}")
+    if first_brace != -1 and last_brace > first_brace:
+        candidates.append(text[first_brace : last_brace + 1])
+    return candidates
+
+
+def parse_agy_sprite_response(
+    response_text: str,
+    base_frame: MultiPlatformSpriteFrame,
+    *,
+    touched_files: Sequence[Path] = (),
+    expected_frames: int = 4,
+    from_scratch: bool = False,
+) -> Tuple[List[MultiPlatformSpriteFrame], Optional[str]]:
+    """
+    Parse C64 sprite frames from an AGY / Claude CLI response.
+    Supports:
+    1. Generated PNG/BMP/GIF sprite image files written by AGY (piped through AI De-Fade + CIELAB Quantizer).
+    2. Structured JSON `{"name", "color_slots", "frames": [{"name", "rows": [...]}]}`.
+    3. Fallback plain ASCII row arrays (`["....", ...]`).
+    """
+    # 1. If AGY generated an image file directly, import & quantize it cleanly
+    for tf in touched_files:
+        p = Path(tf)
+        if p.is_file() and p.suffix.lower() in (".png", ".bmp", ".gif", ".webp", ".jpg", ".jpeg"):
+            try:
+                frames = import_image_to_frames(
+                    p.read_bytes(),
+                    platform="c64",
+                    mode=base_frame.mode,
+                    target_w=base_frame.width,
+                    target_h=base_frame.height,
+                    sheet_rows=1,
+                    sheet_cols=max(1, expected_frames),
+                    locked_slots=None if from_scratch else [int(c) for c in base_frame.color_slots],
+                )
+                if frames:
+                    return frames, p.stem
+            except Exception:
+                pass
+
+    # 2. Structured JSON parsing
+    for cand in _extract_json_candidates(response_text or ""):
+        cleaned = re.sub(r",\s*([}\]])", r"\1", cand)
+        try:
+            data = json.loads(cleaned)
+        except json.JSONDecodeError:
+            continue
+
+        suggested_name: Optional[str] = None
+        parsed_slots: Optional[List[int]] = None
+        raw_frames_list: List[Any] = []
+
+        if isinstance(data, dict):
+            if isinstance(data.get("name"), str) and data["name"].strip():
+                suggested_name = re.sub(r"[^A-Za-z0-9_]+", "_", data["name"].strip()).strip("_") or None
+            if isinstance(data.get("color_slots"), list) and all(isinstance(x, (int, float)) for x in data["color_slots"]):
+                parsed_slots = [int(x) & 0x0F for x in data["color_slots"]]
+            if isinstance(data.get("frames"), list):
+                raw_frames_list = data["frames"]
+            elif isinstance(data.get("rows"), list):
+                raw_frames_list = [{"name": suggested_name or "frame_0", "rows": data["rows"]}]
+        elif isinstance(data, list):
+            if data and all(isinstance(r, str) for r in data):
+                raw_frames_list = [{"name": "frame_0", "rows": data}]
+            else:
+                raw_frames_list = data
+
+        frames: List[MultiPlatformSpriteFrame] = []
+        for idx, item in enumerate(raw_frames_list):
+            if isinstance(item, dict) and isinstance(item.get("rows"), list):
+                rows = [str(r) for r in item["rows"] if isinstance(r, str)]
+                fname = str(item.get("name") or f"frame_{idx}")
+                f_slots = item.get("color_slots") if isinstance(item.get("color_slots"), list) else parsed_slots
+            elif isinstance(item, list) and all(isinstance(r, str) for r in item):
+                rows = [str(r) for r in item]
+                fname = f"frame_{idx}"
+                f_slots = parsed_slots
+            else:
+                continue
+            if len(rows) < 4:
+                continue
+            use_slots = f_slots if (from_scratch or f_slots is not None) else base_frame.color_slots
+            frame = _decode_ascii_rows_to_frame(rows, base_frame, color_slots=use_slots, name=fname)
+            if any(frame.grid[y][x] > 0 for y in range(frame.height) for x in range(frame.width)):
+                frames.append(frame)
+
+        if frames:
+            return frames, suggested_name
+
+    # 3. Fallback: extract quoted ASCII rows matching logical_w
+    logical_w = max(1, base_frame.width // base_frame.step_x)
+    row_pat = re.compile(rf'["\']([.01234#KFGkfgOo _]{{{logical_w}}})["\']')
+    all_rows = row_pat.findall(response_text or "")
+    if len(all_rows) >= base_frame.height:
+        frames = []
+        for fi in range(len(all_rows) // base_frame.height):
+            chunk = all_rows[fi * base_frame.height : (fi + 1) * base_frame.height]
+            fr = _decode_ascii_rows_to_frame(chunk, base_frame, name=f"frame_{fi}")
+            if any(fr.grid[y][x] > 0 for y in range(fr.height) for x in range(fr.width)):
+                frames.append(fr)
+        if frames:
+            return frames, None
+
+    return [], None
+
 
 def generate_ai_animation_frames(
     base_frame: MultiPlatformSpriteFrame,
     prompt: str,
     num_frames: int = 4,
+    *,
+    agy: Optional[Any] = None,
+    from_scratch: bool = False,
+    model: str = "",
+    effort: str = "",
+    provider: Optional[str] = None,
+    exec_mode: str = "plan",
+    on_status: Optional[Callable[[str], None]] = None,
 ) -> Tuple[List[MultiPlatformSpriteFrame], str]:
     """
-    Generate `num_frames` animation frames for `base_frame` guided by `prompt`.
-    - If `GEMINI_API_KEY` is configured in the environment or `.env`, calls the Gemini multimodal image
-      generation endpoint using the current sprite as reference and automatically runs the output strip
-      through `import_image_to_frames` (De-Fade + CIELAB Hardware Constraint Solver) locked to `base_frame.color_slots`.
-    - If `GEMINI_API_KEY` is not available or the API call fails, intelligently selects the closest
-      procedural motion generator based on the prompt keywords and returns the generated frames with a status note.
+    Generate `num_frames` C64 sprite or animation frames guided by `prompt` using C64U Studio's
+    connected AGY / Claude CLI engine (`AgyCLIConnector`).
+
+    - When `agy` is provided and its CLI binary is available, invokes `agy.run_prompt(..., raw_prompt=True)`
+      with the exact same provider, model, and reasoning effort configured in C64U Studio.
+    - Parses returned JSON pixel grids (or generated PNG files via CIELAB C64 Quantization) into
+      hardware-legal C64 sprite frames.
+    - If no AGY/Claude CLI is available or the call fails, falls back gracefully to the deterministic
+      procedural pixel-art motion engine so Sprite Studio always remains usable offline.
     """
-    from .env import load_env
-    from .sprite import SpriteAnimationProject
+    num_frames = max(1, min(12, int(num_frames)))
+    fallback_note = ""
 
-    load_env()
-    api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-
-    if api_key:
+    if agy is not None:
+        prov = str(provider or getattr(agy, "provider", "agy") or "agy").strip().lower()
+        prov_label = "Claude Code" if prov == "claude" else "Antigravity (AGY)"
+        use_model = (model or getattr(agy, "model", "") or "").strip()
+        use_effort = (effort or getattr(agy, "effort", "") or "").strip()
         try:
-            proj = SpriteAnimationProject(
-                platform=base_frame.platform,
-                mode=base_frame.mode,
-                width=base_frame.width,
-                height=base_frame.height,
-                frames=[base_frame],
-            )
-            ref_img = proj.render_frame_pil(0, scale=8, transparent_bg=False)
-            buf = io.BytesIO()
-            ref_img.save(buf, format="PNG")
-            ref_b64 = io.BytesIO(buf.getvalue())
-            import base64
-            b64_str = base64.b64encode(ref_b64.getvalue()).decode("ascii")
+            bin_path = agy.find_binary(provider=prov)
+        except Exception:
+            bin_path = None
 
-            sys_prompt = (
-                f"Generate a horizontal pixel-art sprite sheet with exactly {num_frames} equally spaced frames "
-                f"side-by-side on a solid black (#000000) background, continuing this retro {base_frame.platform.upper()} "
-                f"sprite ({base_frame.width}x{base_frame.height} resolution) to animate: {prompt}. "
-                f"Use crisp hard pixel edges with zero anti-aliasing, zero gradients, and the exact same flat palette."
-            )
-
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp-image-generation:generateContent?key={api_key}"
-            payload = {
-                "contents": [
-                    {
-                        "parts": [
-                            {"text": sys_prompt},
-                            {"inlineData": {"mimeType": "image/png", "data": b64_str}},
-                        ]
-                    }
-                ],
-                "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]},
-            }
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                resp_data = json.loads(resp.read().decode("utf-8"))
-
-            for cand in resp_data.get("candidates", []):
-                for part in cand.get("content", {}).get("parts", []):
-                    inline = part.get("inlineData")
-                    if inline and inline.get("data"):
-                        frames = import_image_to_frames(
-                            inline["data"],
-                            platform=base_frame.platform,
-                            mode=base_frame.mode,
-                            target_w=base_frame.width,
-                            target_h=base_frame.height,
-                            sheet_rows=1,
-                            sheet_cols=num_frames,
-                            locked_slots=[int(c) for c in base_frame.color_slots],
-                        )
-                        if frames:
-                            return frames, f"Generated {len(frames)} frames via Gemini AI + CIELAB Hardware Quantizer"
-        except Exception as exc:
-            fallback_note = f"Gemini image endpoint unavailable ({exc}); used procedural pixel-art motion engine."
+        if bin_path:
+            try:
+                if on_status is not None:
+                    model_tag = f" [{use_model}]" if use_model else ""
+                    on_status(f"Prompting {prov_label}{model_tag} for {num_frames} C64 sprite frame(s)...")
+                sprite_prompt = build_agy_sprite_prompt(
+                    base_frame,
+                    prompt=prompt,
+                    num_frames=num_frames,
+                    from_scratch=from_scratch,
+                )
+                res = agy.run_prompt(
+                    sprite_prompt,
+                    language_mode="asm",
+                    include_code_context=False,
+                    continue_conversation=False,
+                    exec_mode=exec_mode,
+                    model=use_model,
+                    effort=use_effort,
+                    provider=prov,
+                    on_status=on_status,
+                    raw_prompt=True,
+                )
+                if res.success:
+                    frames, suggested_name = parse_agy_sprite_response(
+                        res.response_text,
+                        base_frame,
+                        touched_files=res.touched_files,
+                        expected_frames=num_frames,
+                        from_scratch=from_scratch,
+                    )
+                    if frames:
+                        if suggested_name and from_scratch:
+                            frames[0].name = suggested_name
+                        model_tag = f" ({use_model})" if use_model else ""
+                        action_word = "Created" if from_scratch else "Animated"
+                        return frames, f"✓ {action_word} {len(frames)} C64 frame(s) via {prov_label}{model_tag}!"
+                    fallback_note = f"{prov_label} response did not contain valid C64 sprite frames; used procedural motion engine."
+                else:
+                    err_short = (res.error_message or res.stderr or "CLI error").strip().splitlines()[0][:90]
+                    fallback_note = f"{prov_label} unavailable ({err_short}); used procedural motion engine."
+            except Exception as exc:
+                fallback_note = f"{prov_label} call failed ({exc}); used procedural motion engine."
         else:
-            fallback_note = "Gemini response contained no image; used procedural pixel-art motion engine."
+            fallback_note = f"{prov_label} CLI not installed (open AI CLI Setup in C64U Studio); used procedural motion engine."
     else:
-        fallback_note = "No GEMINI_API_KEY configured; used procedural pixel-art motion engine."
+        fallback_note = "AGY CLI not connected; used procedural pixel-art motion engine."
 
-    # Map prompt keywords to best procedural generator
+    # Procedural pixel-art fallback (guarantees offline usability)
     p_low = prompt.lower()
     if any(k in p_low for k in ("explode", "destroy", "shatter", "die", "death", "hit", "damage", "dissolve")):
         preset = "explode_dissolve"
@@ -538,5 +808,5 @@ def generate_ai_animation_frames(
     else:
         preset = "walk_cycle"
 
-    frames = generate_motion_cycle(base_frame, preset=preset, num_frames=num_frames, intensity=1.0)
-    return frames, f"{fallback_note} (Preset: {preset})"
+    frames = generate_motion_cycle(base_frame, preset=preset, num_frames=max(2, num_frames), intensity=1.0)
+    return frames[:num_frames], f"{fallback_note} (Preset: {preset})"

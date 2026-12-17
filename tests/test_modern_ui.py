@@ -88,9 +88,9 @@ def test_modern_mode_is_default_and_uses_modernttk_components(modern_root, isola
     assert len(app._modern_command_palette._commands) >= 40
     assert isinstance(app._modern_editor_menu, mtk.Menu)
 
-    # Pill Notebook Tabs
+    # Notebook content stack (top pill tab bar hidden in Modern Mode; sidebar handles workspace nav)
     assert isinstance(app._modern_notebook, mtk.Notebook)
-    assert app._modern_notebook._variant == "pills"
+    assert app._modern_notebook._tab_bar.winfo_manager() == ""
     assert len(app.tab_buttons) == 6
 
     # Pill SegmentedButton Switchers (Language + AI Execution Mode defaulting to 'auto')

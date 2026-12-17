@@ -159,7 +159,7 @@ class SpriteStudioWindow:
         self.current_frame_idx: int = 0
         self.active_tool: str = "pen"
         self.active_slot: int = 2  # Main sprite color slot in C64 MC
-        self.zoom_px: int = 18
+        self.zoom_px: int = 22
 
         # Drawing & undo state
         self._undo_stack: List[Dict[str, Any]] = []
@@ -253,6 +253,7 @@ class SpriteStudioWindow:
             else "C64U SPRITE & ANIMATION STUDIO // COMMODORE 64",
             geometry="1340x860",
             minsize=(1120, 720),
+            transient=False,
         )
         win.protocol("WM_DELETE_WINDOW", self.close)
 
@@ -296,6 +297,15 @@ class SpriteStudioWindow:
         self._refresh_all()
         if self._initial_tab == "game":
             self.action_scan_game_sprites()
+
+        # Start Sprite Studio maximized/zoomed for maximum canvas & toolbar workspace
+        try:
+            win.state("zoomed")
+        except tk.TclError:
+            try:
+                win.attributes("-zoomed", True)
+            except tk.TclError:
+                pass
 
         return win
 
@@ -946,29 +956,50 @@ class SpriteStudioWindow:
         )
         self.tween_btn.pack(side=tk.RIGHT)
 
-        # AI Animation Synthesis
-        ai_outer, ai_body = ms.card(tab, title="AI / Prompted Frame Generator", padding=10, retro_pad=(8, 6))
+        # AI Sprite & Animation Synthesis (uses C64U Studio's connected AGY / Claude CLI engine)
+        ai_outer, ai_body = ms.card(
+            tab,
+            title="AGY AI Sprite & Animation Generator",
+            subtitle=self._ai_engine_subtitle(),
+            padding=10,
+            retro_pad=(8, 6),
+        )
         ai_outer.pack(fill=tk.X, pady=(0, 8))
         ms.entry(
             ai_body,
             textvariable=self.ai_prompt_var,
-            placeholder="Describe animation (e.g. walk cycle, explosion)...",
+            placeholder="Describe new sprite or animation (e.g. arcade spaceship, walk cycle)...",
             width=330,
             height=30,
         ).pack(fill=tk.X, pady=(0, 6))
+        ai_btn_row = ms.frame(ai_body, surface="surface")
+        ai_btn_row.pack(fill=tk.X)
+        self.ai_new_btn = ms.button(
+            ai_btn_row,
+            text="NEW SPRITE (AGY)",
+            modern_text="New Sprite (AGY)",
+            command=self.action_generate_ai_sprite,
+            role="primary",
+            icon="sparkles",
+            height=30,
+            retro_size=8,
+            padx=8,
+            pady=4,
+        )
+        self.ai_new_btn.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
         self.ai_anim_btn = ms.button(
-            ai_body,
-            text="GENERATE AI ANIMATION FRAMES",
-            modern_text="Generate Prompted Frames",
+            ai_btn_row,
+            text="ANIMATE (AGY)",
+            modern_text="Animate (AGY)",
             command=self.action_generate_ai_animation,
             role="success",
             icon="sparkles",
             height=30,
             retro_size=8,
-            padx=10,
+            padx=8,
             pady=4,
         )
-        self.ai_anim_btn.pack(fill=tk.X)
+        self.ai_anim_btn.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
         self.anim_status_lbl = ms.label(
             tab,
@@ -1995,20 +2026,119 @@ class SpriteStudioWindow:
             self.anim_status_lbl.configure(text=msg)
         self._set_status(msg)
 
-    def action_generate_ai_animation(self) -> None:
-        prompt = (self.ai_prompt_var.get() if self.ai_prompt_var else "smooth walk cycle").strip()
+    def _studio_ai_config(self) -> Tuple[Optional[Any], str, str, str]:
+        """Read C64U Studio's active AGY / Claude CLI connector, provider, model, and effort."""
+        agy = getattr(self.parent, "agy", None)
+        if hasattr(self.parent, "_active_provider"):
+            prov = str(self.parent._active_provider() or "agy")
+        else:
+            prov = str(getattr(agy, "provider", "agy") or "agy")
+        model = (
+            self.parent.agy_model_var.get().strip()
+            if hasattr(self.parent, "agy_model_var") and self.parent.agy_model_var is not None
+            else str(getattr(agy, "model", "") or "")
+        )
+        effort = (
+            self.parent.agy_effort_var.get().strip()
+            if hasattr(self.parent, "agy_effort_var") and self.parent.agy_effort_var is not None
+            else str(getattr(agy, "effort", "") or "")
+        )
+        return agy, prov, model, effort
+
+    def _ai_engine_subtitle(self) -> str:
+        agy, prov, model, _effort = self._studio_ai_config()
+        label = "Claude Code" if prov == "claude" else "Antigravity (AGY)"
+        if agy is None:
+            return "Procedural fallback (connect AGY in C64U Studio)"
+        model_part = f" • {model}" if model else ""
+        return f"Powered by C64U Studio's {label}{model_part}"
+
+    def _run_agy_sprite_generation(self, *, from_scratch: bool) -> None:
+        prompt = (self.ai_prompt_var.get() if self.ai_prompt_var else "retro arcade spaceship").strip()
+        if not prompt:
+            prompt = "retro arcade spaceship" if from_scratch else "smooth walk cycle"
         try:
-            n_frames = max(2, min(12, int(self.motion_frames_var.get() if self.motion_frames_var else "4")))
+            n_frames = max(1 if from_scratch else 2, min(12, int(self.motion_frames_var.get() if self.motion_frames_var else "4")))
         except ValueError:
             n_frames = 4
-        self.push_undo_state()
-        frames, note = generate_ai_animation_frames(self.current_frame, prompt=prompt, num_frames=n_frames)
-        self.project.frames = frames
-        self.current_frame_idx = 0
-        self._refresh_all()
-        if self.anim_status_lbl:
-            self.anim_status_lbl.configure(text=note)
-        self._set_status(note)
+
+        agy, prov, model, effort = self._studio_ai_config()
+        base_clone = self.current_frame.clone()
+        prov_tag = "Claude" if prov == "claude" else "AGY"
+
+        def _set_ai_busy(busy: bool) -> None:
+            st = tk.DISABLED if busy else tk.NORMAL
+            for btn in (getattr(self, "ai_new_btn", None), self.ai_anim_btn):
+                if btn is not None and btn.winfo_exists():
+                    btn.configure(state=st)
+
+        def _update_live_status(msg: str) -> None:
+            def _apply() -> None:
+                if self.anim_status_lbl is not None and self.anim_status_lbl.winfo_exists():
+                    self.anim_status_lbl.configure(text=msg)
+                self._set_status(msg)
+
+            if getattr(self.parent, "_in_mainloop", False) and self.win is not None and self.win.winfo_exists():
+                self.win.after(0, _apply)
+            else:
+                _apply()
+
+        _set_ai_busy(True)
+        action_verb = "Creating sprite" if from_scratch else "Animating frames"
+        _update_live_status(f"▶ {prov_tag}: {action_verb} ({n_frames}f)...")
+
+        def _worker() -> None:
+            frames, note = generate_ai_animation_frames(
+                base_clone,
+                prompt=prompt,
+                num_frames=n_frames,
+                agy=agy,
+                from_scratch=from_scratch,
+                model=model,
+                effort=effort,
+                provider=prov,
+                on_status=_update_live_status,
+            )
+
+            def _done() -> None:
+                _set_ai_busy(False)
+                if frames:
+                    self.push_undo_state()
+                    self.project.frames = frames
+                    self.current_frame_idx = 0
+                    if from_scratch and frames[0].name and frames[0].name != "frame_0":
+                        self.project.name = frames[0].name
+                        if self.name_var is not None:
+                            self.name_var.set(self.project.name)
+                    self._rebuild_slot_buttons()
+                    self._rebuild_palette_swatches()
+                    self._refresh_all()
+                if self.anim_status_lbl is not None and self.anim_status_lbl.winfo_exists():
+                    self.anim_status_lbl.configure(text=note)
+                self._set_status(note)
+                if hasattr(self.parent, "_write_log"):
+                    try:
+                        self.parent._write_log(f"[Sprite Studio] {note}")
+                    except Exception:
+                        pass
+
+            if getattr(self.parent, "_in_mainloop", False) and self.win is not None and self.win.winfo_exists():
+                self.win.after(0, _done)
+            else:
+                _done()
+
+        if getattr(self.parent, "_in_mainloop", False):
+            threading.Thread(target=_worker, daemon=True).start()
+        else:
+            _worker()
+
+    def action_generate_ai_sprite(self) -> None:
+        """Prompt C64U Studio's AGY engine to design a brand-new C64 sprite / animation from scratch."""
+        self._run_agy_sprite_generation(from_scratch=True)
+
+    def action_generate_ai_animation(self) -> None:
+        """Prompt C64U Studio's AGY engine to generate animation frames continuing the current sprite."""
+        self._run_agy_sprite_generation(from_scratch=False)
 
     # -------------------------------------------------------------------------
     # Image / Clipboard Import & AI Tidy-Up

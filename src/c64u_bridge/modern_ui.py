@@ -1181,6 +1181,7 @@ class ModalStyle:
         geometry: str,
         retro_border_key: str = "border_idle",
         minsize: Optional[Tuple[int, int]] = None,
+        transient: bool = True,
     ) -> None:
         if hasattr(self.parent, "_apply_application_icon"):
             self.parent._apply_application_icon(dlg)
@@ -1188,7 +1189,8 @@ class ModalStyle:
         dlg.geometry(geometry)
         if minsize:
             dlg.minsize(minsize[0], minsize[1])
-        dlg.transient(self.parent.root)
+        if transient:
+            dlg.transient(self.parent.root)
         if self.is_modern and self.palette is not None:
             dlg.configure(bg=self.palette.bg, highlightthickness=0)
         else:

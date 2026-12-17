@@ -441,12 +441,23 @@ class AsmAdvisorWindow:
         modern = self.parent.is_modern_ui() and HAS_MODERNTTK
         win = tk.Toplevel(self.parent.root)
         win.title("C64U Studio — 6502 Assembly Optimization Advisor")
-        win.geometry("1000x600")
+        win.geometry("1300x700")
+        win.minsize(1160, 560)
         win.configure(bg=pal["bg"])
         self.win = win
 
-        hdr = tk.Frame(win, bg=pal["surface"], padx=10, pady=8)
+        hdr = tk.Frame(win, bg=pal["surface"], padx=12, pady=8)
         hdr.pack(fill=tk.X)
+
+        # Pack action & filter buttons on the right FIRST so long summaries can never clip buttons
+        btn_bar = tk.Frame(hdr, bg=pal["surface"])
+        btn_bar.pack(side=tk.RIGHT, padx=(10, 0))
+
+        for key, lbl in (("all", "All"), ("speed", "Speed"), ("size", "Size"), ("warning", "Warnings"), ("fixable", "Auto-Fix")):
+            _make_btn(btn_bar, lbl, lambda k=key: self.set_filter(k), pal, modern=modern).pack(side=tk.LEFT, padx=2)
+
+        _make_btn(btn_bar, "Re-Analyze", self.refresh, pal, accent=True, modern=modern).pack(side=tk.LEFT, padx=(8, 4))
+        _make_btn(btn_bar, "Apply All Safe Fixes", self.apply_all_safe, pal, success=True, modern=modern).pack(side=tk.LEFT)
 
         self.summary_lbl = tk.Label(
             hdr,
@@ -458,19 +469,13 @@ class AsmAdvisorWindow:
         )
         self.summary_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
-        for key, lbl in (("all", "All"), ("speed", "Speed"), ("size", "Size"), ("warning", "Warnings"), ("fixable", "Auto-Fix")):
-            _make_btn(hdr, lbl, lambda k=key: self.set_filter(k), pal, modern=modern).pack(side=tk.LEFT, padx=2)
-
-        _make_btn(hdr, "Re-Analyze", self.refresh, pal, accent=True, modern=modern).pack(side=tk.LEFT, padx=(6, 4))
-        _make_btn(hdr, "Apply All Safe Fixes", self.apply_all_safe, pal, success=True, modern=modern).pack(side=tk.LEFT)
-
         body = tk.PanedWindow(win, orient=tk.HORIZONTAL, bg=pal["bg"], sashwidth=5, bd=0)
         body.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
 
         left = tk.Frame(body, bg=pal["editor_bg"])
         right = tk.Frame(body, bg=pal["surface"], padx=10, pady=8)
-        body.add(left, minsize=440, width=540)
-        body.add(right, minsize=360, width=430)
+        body.add(left, minsize=480, width=650)
+        body.add(right, minsize=440, width=570)
 
         h_scroll = StudioScrollbar(left, orient="vertical") if modern else tk.Scrollbar(left, orient="vertical")
         h_scroll.pack(side=tk.RIGHT, fill=tk.Y)
@@ -498,7 +503,7 @@ class AsmAdvisorWindow:
             bg=pal["surface"],
             fg=pal["accent"],
             anchor="w",
-            wraplength=400,
+            wraplength=520,
             justify=tk.LEFT,
         )
         self.detail_title.pack(fill=tk.X, pady=(0, 6))
@@ -510,7 +515,7 @@ class AsmAdvisorWindow:
             bg=pal["surface"],
             fg=pal["fg"],
             anchor="w",
-            wraplength=400,
+            wraplength=520,
             justify=tk.LEFT,
         )
         self.detail_expl.pack(fill=tk.X, pady=(0, 8))

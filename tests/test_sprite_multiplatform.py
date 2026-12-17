@@ -228,3 +228,111 @@ def test_native_python_sprite_studio_window_full_workflow(tmp_path):
     assert not (pkg_dir / "sprite_server.py").exists()
 
     studio.close()
+
+
+def test_agy_engine_sprite_generation_and_animation_workflow(tmp_path):
+    """Verify Sprite Studio uses C64U Studio's AGY engine (not GEMINI_API_KEY) for sprite & animation generation."""
+    from types import SimpleNamespace
+    from c64u_bridge.c64_studio import C64StudioApp
+    from c64u_bridge.sprite_animator import build_agy_sprite_prompt, parse_agy_sprite_response
+
+    # Build a realistic 3-frame JSON sprite sheet response from AGY
+    row_ship_0 = ["............"] * 7 + ["....2222....", "...223322...", "..12222221..", "...222222...", "....1..1...."] + ["............"] * 9
+    row_ship_1 = ["............"] * 7 + ["....2222....", "...223322...", "..32222223..", "...222222...", "....3..3...."] + ["............"] * 9
+    row_ship_2 = ["............"] * 8 + ["....2222....", "...223322...", "..12222221..", "...222222...", "....1..1...."] + ["............"] * 8
+    agy_json = json.dumps({
+        "name": "starfighter",
+        "color_slots": [0, 2, 14, 7],
+        "frames": [
+            {"name": "ship_0", "rows": row_ship_0},
+            {"name": "ship_1", "rows": row_ship_1},
+            {"name": "ship_2", "rows": row_ship_2},
+        ],
+    })
+    fenced_resp = f"Here is your C64 multicolor starfighter:\n```json\n{agy_json}\n```\n"
+
+    calls = []
+
+    class _FakeAgy:
+        provider = "agy"
+        model = "gemini-4-neon-high"
+        effort = "high"
+
+        def find_binary(self, provider=None):
+            return tmp_path / "agy.exe"
+
+        def run_prompt(self, prompt, **kwargs):
+            calls.append((prompt, kwargs))
+            return SimpleNamespace(
+                success=True,
+                response_text=fenced_resp,
+                touched_files=[],
+                error_message="",
+                stderr="",
+            )
+
+    base = MultiPlatformSpriteFrame(platform="c64", mode="multicolor", width=24, height=21)
+    p_txt = build_agy_sprite_prompt(base, "arcade starfighter", num_frames=3, from_scratch=True)
+    assert "12 characters per row" in p_txt
+    assert "EXACTLY 21 rows" in p_txt
+
+    # 1. Direct engine test with AGY connector
+    frames, note = generate_ai_animation_frames(
+        base,
+        prompt="arcade starfighter",
+        num_frames=3,
+        agy=_FakeAgy(),
+        from_scratch=True,
+    )
+    assert len(frames) == 3
+    assert "Antigravity (AGY)" in note
+    assert "GEMINI_API_KEY" not in note
+    assert frames[0].color_slots[:4] == [0, 2, 14, 7]
+    assert frames[0].get_pixel(8, 7) == 2
+    assert calls[0][1]["raw_prompt"] is True
+
+    # 2. Also verify PNG image file produced by AGY is auto-imported & C64-quantized
+    png_path = tmp_path / "agy_sheet.png"
+    sheet_im = Image.new("RGBA", (48, 21), (0, 0, 0, 255))
+    draw = ImageDraw.Draw(sheet_im)
+    draw.rectangle([4, 4, 18, 16], fill=(255, 0, 0, 255))
+    draw.rectangle([28, 4, 42, 16], fill=(255, 255, 0, 255))
+    sheet_im.save(png_path, format="PNG")
+    img_frames, img_name = parse_agy_sprite_response(
+        "Saved sprite sheet.",
+        base,
+        touched_files=[png_path],
+        expected_frames=2,
+        from_scratch=True,
+    )
+    assert len(img_frames) == 2
+    assert img_name == "agy_sheet"
+
+    # 3. End-to-end Sprite Studio UI integration with C64StudioApp.agy
+    root = getattr(tk, "_default_root", None)
+    if root is None:
+        root = tk.Tk()
+    root.withdraw()
+
+    app = C64StudioApp(root=root, skip_boot=True, start_maximized=False)
+    app.agy = _FakeAgy()
+    if hasattr(app, "agy_model_var"):
+        app.agy_model_var.set("gemini-4-neon-high")
+    if hasattr(app, "agy_effort_var"):
+        app.agy_effort_var.set("high")
+    root.update_idletasks()
+
+    app.action_open_sprite_studio()
+    root.update_idletasks()
+    studio = app._sprite_studio_window
+    studio.ai_prompt_var.set("retro arcade starfighter")
+    studio.motion_frames_var.set("3")
+    studio.action_generate_ai_sprite()
+    root.update_idletasks()
+
+    assert len(studio.project.frames) == 3
+    assert studio.project.name == "starfighter"
+    assert studio.project.frames[0].color_slots[:4] == [0, 2, 14, 7]
+    assert "Antigravity (AGY)" in studio.anim_status_lbl.cget("text")
+    assert "GEMINI_API_KEY" not in studio.anim_status_lbl.cget("text")
+    studio.close()
