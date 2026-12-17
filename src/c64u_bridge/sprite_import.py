@@ -5,12 +5,10 @@ Perceptual CIELAB Hardware Constraint Quantizer.
 Solves common artifacts in AI-generated or pasted sprite images:
 1. Soft / anti-aliased edge fading (halos blending into background color or alpha gradients)
 2. Non-uniform "fat pixel" grids that blur under standard bilinear downsampling
-3. Off-palette intermediate colors and hardware attribute constraints:
+3. Off-palette intermediate colors and C64 VIC-II hardware constraints:
+   - C64 High-Res (1 opaque color + transparent per sprite, 24x21)
    - C64 Multicolor (3 opaque colors + transparent per sprite, 2:1 double-wide pixels)
    - C64 Overlay (3 multicolor slots + 1 hires outline slot)
-   - ZX Spectrum ULA (max 2 colors [INK+PAPER] sharing 1 BRIGHT state per 8x8 cell)
-   - ZX Spectrum Next (8-bit 256-color RGB332/RGB333 with $E3 transparent, or 4-bit 16-color)
-   - BBC Micro (Mode 2: 8 colors double-wide; Mode 1: 3 opaque + bg from 8; Mode 4: 1 opaque + bg)
 """
 
 from __future__ import annotations
@@ -24,11 +22,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from PIL import Image
 
 from .sprite import (
-    BBC_MICRO_PALETTE,
     C64_PALETTE,
     MultiPlatformSpriteFrame,
-    ZX_NEXT_PALETTE,
-    ZX_SPECTRUM_PALETTE,
     get_platform_palette,
     hex_to_rgb,
 )
@@ -241,7 +236,7 @@ def smart_grid_downsample(
 ) -> List[List[Optional[Tuple[int, int, int]]]]:
     """
     Downsample a cleaned RGBA image into a `(target_h, target_w)` grid of `(R, G, B)` or `None` (transparent).
-    If `step_x == 2` (C64 Multicolor or BBC Mode 2), samples `target_w // 2` double-wide cells and duplicates
+    If `step_x == 2` (C64 Multicolor), samples `target_w // 2` double-wide cells and duplicates
     each pair horizontally so the grid aligns to hardware double-pixels.
     """
     rgba = img.convert("RGBA")
@@ -350,8 +345,6 @@ def quantize_to_platform(
         best_id = 0
         best_d = 1e9
         for cid in candidates:
-            if platform == "zx_next" and mode == "next_8bit" and cid == 0xE3:
-                continue  # Reserve $E3 for transparent
             d = delta_e_lab(lab, pal_lab[cid])
             if d < best_d:
                 best_d = d
@@ -379,210 +372,51 @@ def quantize_to_platform(
 
     bg_id = locked_slots[0] if (locked_slots and locked_slots[0] is not None) else 0
 
-    # --- Platform Case A: C64 (Hires, Multicolor, Overlay) ---
-    if platform == "c64":
-        if mode == "hires":
-            # 1 opaque color (slot 2 / slot 1)
-            if locked_slots and len(locked_slots) > 2 and locked_slots[2] is not None:
-                main_cid = int(locked_slots[2])
-            else:
-                non_bg = [cid for cid, _ in cid_counts.most_common() if cid != bg_id]
-                main_cid = non_bg[0] if non_bg else 1
-            frame.color_slots = [bg_id, 2, main_cid, 6, 1]
-            for y in range(height):
-                for x in range(width):
-                    frame.grid[y][x] = 1 if grid_rgb[y][x] is not None else 0
-            return frame
-
-        # Multicolor (3 opaque slots: 1=MC1, 2=Sprite, 3=MC2) or Overlay (+ slot 4=Hires outline)
-        num_opaque_slots = 4 if mode == "overlay" else 3
-        chosen_cids: List[int] = []
-        if locked_slots:
-            for s_idx in range(1, num_opaque_slots + 1):
-                if s_idx < len(locked_slots) and locked_slots[s_idx] is not None:
-                    chosen_cids.append(int(locked_slots[s_idx]))
-
-        for cid, _ in cid_counts.most_common():
-            if cid not in chosen_cids and len(chosen_cids) < num_opaque_slots:
-                chosen_cids.append(cid)
-
-        defaults = [2, 15, 6, 1]
-        for d_cid in defaults:
-            if len(chosen_cids) < num_opaque_slots and d_cid not in chosen_cids:
-                chosen_cids.append(d_cid)
-        while len(chosen_cids) < 4:
-            chosen_cids.append(1)
-
-        frame.color_slots = [bg_id] + chosen_cids[:4]
-        active_cids = frame.color_slots[1 : num_opaque_slots + 1]
-
-        for y in range(height):
-            for x in range(width):
-                rgb = grid_rgb[y][x]
-                if rgb is None:
-                    frame.grid[y][x] = 0
-                else:
-                    best_cid = nearest_palette_id(rgb, allowed_ids=active_cids)
-                    slot_idx = active_cids.index(best_cid) + 1
-                    frame.set_pixel(x, y, slot_idx)
-        return frame
-
-    # --- Platform Case B: ZX Spectrum (attr_8x8 or mono_mask) ---
-    if platform == "zx_spectrum":
-        if mode == "mono_mask":
-            top_cid = cid_counts.most_common(1)[0][0] if cid_counts else 15
-            frame.color_slots = [0, top_cid]
-            for y in range(height):
-                for x in range(width):
-                    frame.grid[y][x] = 1 if grid_rgb[y][x] is not None else 0
-            return frame
-
-        # attr_8x8: 16 slots = 16 ULA colors, enforce 2 colors + 1 BRIGHT state per 8x8 cell
-        frame.color_slots = list(range(16))
-        cells_x = (width + 7) // 8
-        cells_y = (height + 7) // 8
-        for cy in range(cells_y):
-            for cx in range(cells_x):
-                cell_counts: Counter[int] = Counter()
-                for dy in range(8):
-                    for dx in range(8):
-                        px_x, px_y = cx * 8 + dx, cy * 8 + dy
-                        if px_x < width and px_y < height and raw_cids[px_y][px_x] is not None:
-                            cell_counts[raw_cids[px_y][px_x]] += 1
-
-                if not cell_counts:
-                    frame.zx_attributes[f"{cx},{cy}"] = {"ink": 7, "paper": 0, "bright": 1}
-                    continue
-
-                # Determine whether Normal (0..7) or Bright (8..15) minimizes error in this 8x8 cell
-                top_cid = cell_counts.most_common(1)[0][0]
-                bright_flag = 1 if top_cid >= 8 else 0
-                bank_ids = list(range(8, 16)) if bright_flag else list(range(0, 8))
-
-                # Pick up to 2 colors in this brightness bank for this 8x8 block
-                bank_counts: Counter[int] = Counter()
-                for dy in range(8):
-                    for dx in range(8):
-                        px_x, px_y = cx * 8 + dx, cy * 8 + dy
-                        if px_x < width and px_y < height and grid_rgb[px_y][px_x] is not None:
-                            bcid = nearest_palette_id(grid_rgb[px_y][px_x], allowed_ids=bank_ids)
-                            bank_counts[bcid] += 1
-
-                top_two = [cid for cid, _ in bank_counts.most_common(2)]
-                ink_cid = top_two[0] if top_two else (15 if bright_flag else 7)
-                paper_cid = top_two[1] if len(top_two) > 1 else (8 if bright_flag else 0)
-                allowed_cell = [ink_cid, paper_cid] if len(top_two) > 1 else [ink_cid]
-
-                frame.zx_attributes[f"{cx},{cy}"] = {
-                    "ink": ZX_SPECTRUM_PALETTE[ink_cid]["ink"],
-                    "paper": ZX_SPECTRUM_PALETTE[paper_cid]["ink"],
-                    "bright": bright_flag,
-                }
-
-                for dy in range(8):
-                    for dx in range(8):
-                        px_x, px_y = cx * 8 + dx, cy * 8 + dy
-                        if px_x < width and px_y < height:
-                            rgb = grid_rgb[px_y][px_x]
-                            if rgb is None:
-                                frame.grid[px_y][px_x] = 0
-                            else:
-                                chosen = nearest_palette_id(rgb, allowed_ids=allowed_cell)
-                                frame.grid[px_y][px_x] = chosen if chosen > 0 else 8
-        return frame
-
-    # --- Platform Case C: ZX Spectrum Next (next_8bit or next_4bit) ---
-    if platform == "zx_next":
-        if mode == "next_4bit":
-            # 15 opaque colors + slot 0 transparent
-            top_15 = [cid for cid, _ in cid_counts.most_common(15) if cid != 0xE3]
-            while len(top_15) < 15:
-                for fallback in (0xFF, 0xE0, 0x1C, 0x03, 0xFC, 0x1F, 0x92, 0x49):
-                    if fallback not in top_15 and len(top_15) < 15:
-                        top_15.append(fallback)
-                break
-            frame.color_slots = [0xE3] + top_15[:15]
-            active_cids = frame.color_slots[1:]
-            for y in range(height):
-                for x in range(width):
-                    rgb = grid_rgb[y][x]
-                    if rgb is None:
-                        frame.grid[y][x] = 0
-                    else:
-                        best_cid = nearest_palette_id(rgb, allowed_ids=active_cids)
-                        frame.grid[y][x] = active_cids.index(best_cid) + 1
-            return frame
-
-        # next_8bit: 256 colors available! Populate color_slots with top colors for quick brush access,
-        # and store either slot index or direct palette index.
-        top_slots = [cid for cid, _ in cid_counts.most_common(15) if cid != 0xE3]
-        for fallback in (0xFF, 0xE0, 0x1C, 0x03, 0xFC, 0x1F, 0x00):
-            if fallback not in top_slots and len(top_slots) < 15:
-                top_slots.append(fallback)
-        # In next_8bit, make color_slots 256 entries so slot N == Next palette ID N (with slot 0 = $E3 transparent)
-        frame.color_slots = [0xE3] + [i for i in range(1, 256)]
-        for y in range(height):
-            for x in range(width):
-                rgb = grid_rgb[y][x]
-                if rgb is None:
-                    frame.grid[y][x] = 0
-                else:
-                    cid = nearest_palette_id(rgb)
-                    frame.grid[y][x] = cid if cid > 0 else 1
-        return frame
-
-    # --- Platform Case D: BBC Micro (mode2, mode1, mode4) ---
-    if platform == "bbc_micro":
-        if mode == "mode2":
-            # All 8 BBC colors available, double-wide pixels (step_x=2)
-            frame.color_slots = [0, 1, 2, 3, 4, 5, 6, 7]
-            for y in range(height):
-                for x in range(0, width, 2):
-                    rgb = grid_rgb[y][x]
-                    if rgb is None:
-                        frame.set_pixel(x, y, 0)
-                    else:
-                        cid = nearest_palette_id(rgb)
-                        # If nearest is 0 (Black) on an opaque pixel, map to slot 1..7 or keep 1
-                        slot_val = cid if cid > 0 else 7
-                        frame.set_pixel(x, y, slot_val)
-            return frame
-
-        if mode == "mode1":
-            # 4 colors total: slot 0 = transparent/bg, slots 1..3 = 3 selectable physical BBC colors
-            chosen_bbc: List[int] = []
-            if locked_slots:
-                for s_idx in range(1, 4):
-                    if s_idx < len(locked_slots) and locked_slots[s_idx] is not None:
-                        chosen_bbc.append(int(locked_slots[s_idx]) & 7)
-            for cid, _ in cid_counts.most_common():
-                if cid not in chosen_bbc and len(chosen_bbc) < 3 and cid != bg_id:
-                    chosen_bbc.append(cid)
-            for d_cid in (1, 3, 7, 6, 2):
-                if len(chosen_bbc) < 3 and d_cid not in chosen_bbc:
-                    chosen_bbc.append(d_cid)
-            frame.color_slots = [bg_id & 7] + chosen_bbc[:3]
-            active_cids = frame.color_slots[1:4]
-            for y in range(height):
-                for x in range(width):
-                    rgb = grid_rgb[y][x]
-                    if rgb is None:
-                        frame.grid[y][x] = 0
-                    else:
-                        best_cid = nearest_palette_id(rgb, allowed_ids=active_cids)
-                        frame.grid[y][x] = active_cids.index(best_cid) + 1
-            return frame
-
-        # mode4: 1bpp (slot 0 = bg, slot 1 = foreground)
-        fg_cid = cid_counts.most_common(1)[0][0] if cid_counts else 7
-        if fg_cid == bg_id:
-            fg_cid = 7 if bg_id != 7 else 3
-        frame.color_slots = [bg_id & 7, fg_cid & 7]
+    # --- Commodore 64 VIC-II (Hires, Multicolor, Overlay) ---
+    if mode == "hires":
+        # 1 opaque color (slot 2 / slot 1)
+        if locked_slots and len(locked_slots) > 2 and locked_slots[2] is not None:
+            main_cid = int(locked_slots[2])
+        else:
+            non_bg = [cid for cid, _ in cid_counts.most_common() if cid != bg_id]
+            main_cid = non_bg[0] if non_bg else 1
+        frame.color_slots = [bg_id, 2, main_cid, 6, 1]
         for y in range(height):
             for x in range(width):
                 frame.grid[y][x] = 1 if grid_rgb[y][x] is not None else 0
         return frame
 
+    # Multicolor (3 opaque slots: 1=MC1, 2=Sprite, 3=MC2) or Overlay (+ slot 4=Hires outline)
+    num_opaque_slots = 4 if mode == "overlay" else 3
+    chosen_cids: List[int] = []
+    if locked_slots:
+        for s_idx in range(1, num_opaque_slots + 1):
+            if s_idx < len(locked_slots) and locked_slots[s_idx] is not None:
+                chosen_cids.append(int(locked_slots[s_idx]))
+
+    for cid, _ in cid_counts.most_common():
+        if cid not in chosen_cids and len(chosen_cids) < num_opaque_slots:
+            chosen_cids.append(cid)
+
+    defaults = [2, 15, 6, 1]
+    for d_cid in defaults:
+        if len(chosen_cids) < num_opaque_slots and d_cid not in chosen_cids:
+            chosen_cids.append(d_cid)
+    while len(chosen_cids) < 4:
+        chosen_cids.append(1)
+
+    frame.color_slots = [bg_id] + chosen_cids[:4]
+    active_cids = frame.color_slots[1 : num_opaque_slots + 1]
+
+    for y in range(height):
+        for x in range(width):
+            rgb = grid_rgb[y][x]
+            if rgb is None:
+                frame.grid[y][x] = 0
+            else:
+                best_cid = nearest_palette_id(rgb, allowed_ids=active_cids)
+                slot_idx = active_cids.index(best_cid) + 1
+                frame.set_pixel(x, y, slot_idx)
     return frame
 
 
@@ -704,10 +538,7 @@ def import_image_to_frames(
         auto_detect_islands=auto_detect_islands,
     )
 
-    step_x = 2 if (
-        (platform == "c64" and mode == "multicolor")
-        or (platform == "bbc_micro" and mode == "mode2")
-    ) else 1
+    step_x = 2 if mode == "multicolor" else 1
 
     frames: List[MultiPlatformSpriteFrame] = []
     shared_slots: Optional[List[Optional[int]]] = locked_slots
@@ -727,13 +558,13 @@ def import_image_to_frames(
         )
         frame = quantize_to_platform(
             grid_rgb,
-            platform=platform,
+            platform="c64",
             mode=mode,
             locked_slots=shared_slots,
             frame_name=f"frame_{idx}",
         )
         # Lock palette slots from Frame 0 across subsequent frames of the same sheet for consistency
-        if idx == 0 and shared_slots is None and platform in ("c64", "bbc_micro"):
+        if idx == 0 and shared_slots is None:
             shared_slots = [int(c) for c in frame.color_slots]
         frames.append(frame)
 

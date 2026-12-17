@@ -1233,12 +1233,24 @@ def decompile_prg(
     jsr_targets, irq_targets, callers_of = _analyze_call_graph(instructions, seeds, sys_address)
     labels = _build_label_map(load_address, targets, instructions, sys_address, jsr_targets, irq_targets)
 
+    use_basic_upstart = sys_address is not None and bool(basic_lines)
+    if use_basic_upstart:
+        # `:BasicUpstart2(entry)` emits 12 bytes at $0801..$080C (ending at $080D).
+        # Start rendering machine-code / gap bytes at max(skip_basic_bytes, $080D - load_address)
+        # AND emit `* = $XXXX` at that exact address so every label & data byte keeps its exact RAM address!
+        min_after_upstart = max(0, 0x080D - load_address)
+        body_start_offset = max(skip_basic_bytes, min_after_upstart)
+        body_origin = load_address + body_start_offset
+    else:
+        body_start_offset = 0
+        body_origin = load_address
+
     body_lines = _render_asm_body(
         payload=payload,
         load_address=load_address,
         instructions=instructions,
         labels=labels,
-        start_offset=skip_basic_bytes if sys_address is not None else 0,
+        start_offset=body_start_offset,
         jsr_targets=jsr_targets,
         irq_targets=irq_targets,
         callers_of=callers_of,
@@ -1246,23 +1258,14 @@ def decompile_prg(
     )
 
     # 1. Build KickAssembler Source
-    header_caution = [
-        "// " + "=" * 76,
-        "// ⚠️  ETHICAL USE & COPYRIGHT CAUTION:",
-        "// This code was reverse-decompiled from a Commodore 64 program binary.",
-        "// The original work may be subject to copyright.",
-        "// Use this reconstructed source exclusively for technique review, educational",
-        "// analysis, and self-improvement.",
-        "// Do not copy someone else's hard work. Learn from it, but don't be a thief!",
-        "// " + "=" * 76,
-        "",
+    header_lines = [
         f"// Target: MOS 6510 / VIC-II / SID | File: {name}",
         f"// Memory: ${load_address:04X} - ${end_address:04X} ({len(payload)} bytes)",
     ]
     if stage_description:
-        header_caution.append(f"// Stage : {stage_description}")
+        header_lines.append(f"// Stage : {stage_description}")
 
-    header_caution.extend(
+    header_lines.extend(
         _build_architecture_overview(
             name=name,
             load_address=load_address,
@@ -1277,25 +1280,24 @@ def decompile_prg(
     )
 
     if basic_lines:
-        header_caution.append("// Recovered BASIC V2 Listing:")
+        header_lines.append("// Recovered BASIC V2 Listing:")
         for lno, text in basic_lines:
-            header_caution.append(f"//   {lno} {text}")
+            header_lines.append(f"//   {lno} {text}")
 
-    asm_lines = list(header_caution)
+    asm_lines = list(header_lines)
     asm_lines.append("")
 
-    if sys_address is not None and basic_lines:
+    if use_basic_upstart:
         entry_label = labels.get(sys_address, f"entry_${sys_address:04x}")
-        code_start = sys_address if sys_address > 0x0801 else (load_address + skip_basic_bytes)
         asm_lines.extend([
             f":BasicUpstart2({entry_label})",
             "",
-            f'* = ${code_start:04x} "{name} Machine Code"',
+            f'* = ${body_origin:04x} "{name} Machine Code"',
             "",
         ])
     else:
         asm_lines.extend([
-            f'* = ${load_address:04x} "{name} Payload"',
+            f'* = ${body_origin:04x} "{name} Payload"',
             "",
         ])
 
@@ -1304,29 +1306,20 @@ def decompile_prg(
 
     # 2. Build Python Transpiler Source
     py_lines = [
-        '"""',
-        "ETHICAL USE & COPYRIGHT CAUTION:",
-        "This code was reverse-decompiled from a Commodore 64 program binary.",
-        "The original work may be subject to copyright.",
-        "Use this reconstructed source exclusively for technique review, educational",
-        "analysis, and self-improvement. Learn from it, but don't be a thief!",
-        '"""',
-        "",
         f"# Reverse-decompiled C64 program: {name}",
         f"LOAD_ADDRESS = 0x{load_address:04X}",
         f"END_ADDRESS = 0x{end_address:04X}",
         "",
         'asm("""',
     ]
-    if sys_address is not None and basic_lines:
+    if use_basic_upstart:
         entry_label = labels.get(sys_address, f"entry_${sys_address:04x}")
-        code_start = sys_address if sys_address > 0x0801 else (load_address + skip_basic_bytes)
         py_lines.extend([
             f":BasicUpstart2({entry_label})",
-            f'* = ${code_start:04x} "{name}"',
+            f'* = ${body_origin:04x} "{name}"',
         ])
     else:
-        py_lines.append(f'* = ${load_address:04x} "{name}"')
+        py_lines.append(f'* = ${body_origin:04x} "{name}"')
 
     py_lines.extend(body_lines)
     py_lines.extend(['""")', ""])

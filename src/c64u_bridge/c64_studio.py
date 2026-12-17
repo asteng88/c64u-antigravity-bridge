@@ -10037,7 +10037,6 @@ class C64StudioApp:
         self._write_log(
             f"  Disassembled : {res.instruction_count:,} 6502 instructions; preserved {res.data_byte_count:,} data bytes."
         )
-        self._write_log("  ⚠️ Notice: Code decompiled with explanatory comments for technique review & self-improvement.")
         self.notify(f"DECOMPILED {res.filename} ({res.instruction_count:,} INSTRS)")
 
     # -----------------------------------------------------------------------
@@ -11129,62 +11128,105 @@ class C64StudioApp:
         )
 
     def _reinsert_sprite_group_into_studio(self, group, updated_frames) -> tuple[bool, str]:
-        """Re-insert edited sprite/animation frames back into the Studio editor or game source file."""
-        from .sprite_scanner import reinsert_sprite_group
+        """Re-insert edited sprite/animation frames back into the exact right Studio tab or game source file."""
+        from .sprite_scanner import reinsert_sprite_group_detailed
+
+        def _scroll_editor_to_line(widget, line_no: int) -> None:
+            try:
+                idx = f"{max(1, int(line_no))}.0"
+                widget.mark_set("insert", idx)
+                widget.see(idx)
+            except Exception:
+                pass
+
+        def _format_reinsert_msg(res, dest_label: str) -> str:
+            loc = f"L{res.start_line}" if res.start_line == res.end_line else f"L{res.start_line}-L{res.end_line}"
+            suffix = f" ({res.note})" if res.note else ""
+            return (
+                f"✓ Re-inserted {res.frames_written} frame(s) of '{group.name}' "
+                f"into {dest_label} at {loc} ({res.bytes_changed} byte{'s' if res.bytes_changed != 1 else ''} changed){suffix}."
+            )
 
         try:
             if group.source_kind == "editor_buffer":
-                is_asm = self.file_mode == "asm"
-                orig_text = (
-                    self.asm_text.get("1.0", "end-1c")
-                    if is_asm
-                    else self.py_text.get("1.0", "end-1c")
-                )
-                updated_text = reinsert_sprite_group(orig_text, group, updated_frames)
-                if is_asm:
-                    self._set_asm_text(updated_text)
-                    self.last_asm = updated_text
-                else:
-                    self._set_python_text(updated_text)
-                tab = self._sync_active_tab_from_widgets()
-                if tab is not None:
-                    tab.needs_disk_save = True
-                if hasattr(self, "file_tab_bar"):
-                    self._render_file_tab_bar()
-                msg = (
-                    f"✓ Re-inserted {len(updated_frames)} frame(s) of '{group.name}' "
-                    f"into active editor (line {group.line_number})."
-                )
-                self._write_log(msg)
-                self.notify(f"RE-INSERTED {group.name.upper()} INTO CODE")
-                return True, msg
+                # Guard against tab switches since scanning: verify the active tab matches `group.file_path`
+                target_tab = None
+                active_matches = True
+                if group.file_path is not None:
+                    expected_path = group.file_path.resolve()
+                    cur_path = self.loaded_file.resolve() if self.loaded_file is not None else None
+                    if cur_path != expected_path:
+                        active_matches = False
+                        target_tab = self._find_open_tab_for_path(expected_path)
+
+                if active_matches:
+                    is_asm = self.file_mode == "asm"
+                    widget = self.asm_text if is_asm else self.py_text
+                    orig_text = widget.get("1.0", "end-1c")
+                    res = reinsert_sprite_group_detailed(orig_text, group, updated_frames)
+                    if is_asm:
+                        self._set_asm_text(res.updated_text)
+                        self.last_asm = res.updated_text
+                    else:
+                        self._set_python_text(res.updated_text)
+                    _scroll_editor_to_line(widget, res.start_line)
+                    tab = self._sync_active_tab_from_widgets()
+                    if tab is not None:
+                        tab.needs_disk_save = True
+                    if hasattr(self, "file_tab_bar"):
+                        self._render_file_tab_bar()
+                    dest = self.loaded_file.name if self.loaded_file is not None else "active editor"
+                    msg = _format_reinsert_msg(res, dest)
+                    self._write_log(msg)
+                    self.notify(f"RE-INSERTED {group.name.upper()} INTO CODE")
+                    return True, msg
+
+                if target_tab is not None:
+                    orig_text = target_tab.asm_content if target_tab.file_mode == "asm" else target_tab.py_content
+                    res = reinsert_sprite_group_detailed(orig_text, group, updated_frames)
+                    if target_tab.file_mode == "asm":
+                        target_tab.asm_content = res.updated_text
+                    else:
+                        target_tab.py_content = res.updated_text
+                    target_tab.needs_disk_save = True
+                    if hasattr(self, "file_tab_bar"):
+                        self._render_file_tab_bar()
+                    dest = target_tab.loaded_file.name if target_tab.loaded_file is not None else "open tab"
+                    msg = _format_reinsert_msg(res, f"tab {dest}")
+                    self._write_log(msg)
+                    self.notify(f"RE-INSERTED {group.name.upper()} INTO {dest.upper()}")
+                    return True, msg
 
             if group.file_path is not None and group.file_path.is_file():
                 target = group.file_path.resolve()
-                orig_text = target.read_text(encoding="utf-8")
-                updated_text = reinsert_sprite_group(orig_text, group, updated_frames)
-                target.write_text(updated_text, encoding="utf-8")
+                orig_text = target.read_bytes().decode("utf-8")
+                res = reinsert_sprite_group_detailed(orig_text, group, updated_frames)
+                target.write_bytes(res.updated_text.encode("utf-8"))
 
                 # Sync if this file is currently open in the active editor or another open tab
                 if self.loaded_file is not None and self.loaded_file.resolve() == target:
-                    if self.file_mode == "asm":
-                        self._set_asm_text(updated_text)
-                        self.last_asm = updated_text
+                    is_asm = self.file_mode == "asm"
+                    widget = self.asm_text if is_asm else self.py_text
+                    if is_asm:
+                        self._set_asm_text(res.updated_text)
+                        self.last_asm = res.updated_text
                     else:
-                        self._set_python_text(updated_text)
+                        self._set_python_text(res.updated_text)
+                    _scroll_editor_to_line(widget, res.start_line)
                     self._mark_editor_synced()
                 else:
-                    for tab in self.editor_tabs.values():
+                    for tab in self.open_tabs:
                         if tab.loaded_file is not None and tab.loaded_file.resolve() == target:
                             if tab.file_mode == "asm":
-                                tab.asm_content = updated_text
+                                tab.asm_content = res.updated_text
                             else:
-                                tab.py_content = updated_text
-                            tab.baseline_text = updated_text
+                                tab.py_content = res.updated_text
+                            tab.baseline_text = res.updated_text
                             tab.needs_disk_save = False
-                    self._render_file_tab_bar()
+                    if hasattr(self, "file_tab_bar"):
+                        self._render_file_tab_bar()
 
-                msg = f"✓ Re-inserted {len(updated_frames)} frame(s) of '{group.name}' into {target.name}!"
+                msg = _format_reinsert_msg(res, target.name)
                 self._write_log(msg)
                 self.notify(f"UPDATED {group.name.upper()} IN {target.name.upper()}")
                 return True, msg
@@ -11200,7 +11242,7 @@ class C64StudioApp:
         self.action_open_sprite_studio(initial_tab="game")
 
     def action_open_sprite_studio(self, initial_tab: str = "animate") -> None:
-        """Open the native Python Multi-Platform Sprite & Animation Studio window."""
+        """Open the native Python Commodore 64 Sprite & Animation Studio window."""
         from .sprite_studio_window import SpriteStudioWindow
 
         existing = getattr(self, "_sprite_studio_window", None)
@@ -11227,7 +11269,7 @@ class C64StudioApp:
         self._sprite_studio_window = studio_win
         dlg = studio_win.show()
         center_popup(dlg)
-        self._write_log("✓ Opened native Python Multi-Platform Sprite & Animation Studio (C64 / ZX / Next / BBC).")
+        self._write_log("✓ Opened native Python Commodore 64 Sprite & Animation Studio.")
         self.notify("OPENED SPRITE & ANIMATION STUDIO")
 
     # -----------------------------------------------------------------------

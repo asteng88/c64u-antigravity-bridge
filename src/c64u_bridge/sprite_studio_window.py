@@ -1,16 +1,15 @@
 """
-Native Python Multi-Platform Retro Sprite & Animation Studio Window for C64U Studio.
+Native Python Commodore 64 Sprite & Animation Studio Window for C64U Studio.
 
-Replaces the legacy HTML/JS browser editor with an upgraded, first-class desktop window
-supporting Commodore 64 (Hi-Res, Multicolor, Overlay, Meta-Sprites), ZX Spectrum (ULA 8x8),
-ZX Spectrum Next (8-bit / 4-bit), and BBC Micro (Modes 1, 2, 4).
+First-class desktop window supporting Commodore 64 VIC-II sprites (Hi-Res, Multicolor,
+Overlay, and Meta-Sprites).
 
 Follows C64U Studio's active UI style (ModernTtk Fluent or Retro C64) automatically and
 integrates directly with:
-- C64U Studio's active editor tabs ("Send to Studio Editor")
+- C64U Studio's active editor tabs ("Send to Studio Editor" & "Find in Game" / "Re-Insert Code")
 - C64U hardware DMA ("Run on C64U (DMA)") using Studio's configured IP/port/password
 - Headless VIC-II simulator (`c64sim`) live preview
-- AI/Image import with clipboard paste (`Ctrl+V`), AI edge de-fading, CIELAB hardware
+- AI/Image import with clipboard paste (`Ctrl+V`), AI edge de-fading, CIELAB C64
   palette snapping, sprite-sheet slicing, and pixel-by-pixel or auto conversion
 - Procedural & AI smooth animation generators (keyframe tweening, motion cycles, onion-skin)
 """
@@ -50,9 +49,7 @@ from .sprite import (
     MultiPlatformSpriteFrame,
     SpriteAnimationProject,
     copy_to_clipboard,
-    create_airwolf_sprite,
     create_commodore_logo_sprite,
-    create_multicolor_airwolf_sprite,
     get_platform_palette,
     hex_to_rgb,
 )
@@ -65,6 +62,7 @@ from .sprite_import import import_image_to_frames
 from .sprite_scanner import (
     DiscoveredSpriteGroup,
     reinsert_sprite_group,
+    reinsert_sprite_group_detailed,
     scan_game_sprites,
 )
 
@@ -108,7 +106,7 @@ def _legacy_sprite_to_frame(legacy_spr: Any, name: str = "frame_0") -> MultiPlat
 
 class SpriteStudioWindow:
     """
-    Native Python Multi-Platform Sprite Generator, Tidy-Up Importer, and Animation Studio.
+    Native Python Commodore 64 Sprite Generator, Tidy-Up Importer, and Animation Studio.
     Adapts automatically to ModernTtk or Retro C64 styling based on ``parent.ui_mode``.
     """
 
@@ -147,10 +145,10 @@ class SpriteStudioWindow:
         self.reinsert_tab_btn: Any = None
         self._last_scan_folder: Optional[Path] = None
 
-        # Project state (starts with the classic multicolor Airwolf sprite ready to edit!)
-        initial_frame = _legacy_sprite_to_frame(create_multicolor_airwolf_sprite(), name="frame_0")
+        # Project state (starts with the iconic Commodore chickenhead logo ready to edit!)
+        initial_frame = _legacy_sprite_to_frame(create_commodore_logo_sprite(), name="frame_0")
         self.project = SpriteAnimationProject(
-            name="hero_spr",
+            name="c64_logo",
             platform="c64",
             mode="multicolor",
             width=24,
@@ -204,7 +202,6 @@ class SpriteStudioWindow:
 
         # Tk variables
         self.name_var: Optional[tk.StringVar] = None
-        self.platform_var: Optional[tk.StringVar] = None
         self.mode_var: Optional[tk.StringVar] = None
         self.size_var: Optional[tk.StringVar] = None
         self.preset_var: Optional[tk.StringVar] = None
@@ -251,9 +248,9 @@ class SpriteStudioWindow:
         self.win = win
         ms.configure_window(
             win,
-            title="C64U Sprite & Animation Studio — C64 / ZX Spectrum / ZX Next / BBC Micro"
+            title="C64U Sprite & Animation Studio — Commodore 64 (VIC-II)"
             if ms.is_modern
-            else "C64U SPRITE & ANIMATION STUDIO // C64 • ZX • NEXT • BBC",
+            else "C64U SPRITE & ANIMATION STUDIO // COMMODORE 64",
             geometry="1340x860",
             minsize=(1120, 720),
         )
@@ -261,10 +258,9 @@ class SpriteStudioWindow:
 
         # Initialize Tk variables bound to this window
         self.name_var = tk.StringVar(master=win, value=self.project.name)
-        self.platform_var = tk.StringVar(master=win, value=self.project.platform)
         self.mode_var = tk.StringVar(master=win, value=self.project.mode)
         self.size_var = tk.StringVar(master=win, value=f"{self.project.width}x{self.project.height}")
-        self.preset_var = tk.StringVar(master=win, value="Airwolf (MC)")
+        self.preset_var = tk.StringVar(master=win, value="Commodore Logo")
         self.export_fmt_var = tk.StringVar(master=win, value="c64_kickass")
         self.show_grid_var = tk.BooleanVar(master=win, value=True)
         self.onion_skin_var = tk.BooleanVar(master=win, value=False)
@@ -328,22 +324,11 @@ class SpriteStudioWindow:
         name_ent.pack(side=tk.LEFT, padx=(0, 10))
         name_ent.bind("<KeyRelease>", lambda _e: self._on_name_changed())
 
-        ms.label(top, "Platform:", surface="surface", muted=ms.is_modern, retro_size=8).pack(side=tk.LEFT, padx=(0, 4))
-        self.platform_combo = ms.combobox(
-            top,
-            variable=self.platform_var,
-            values=list(PLATFORM_SPECS.keys()),
-            command=self._on_platform_change,
-            width=125,
-            height=30,
-        )
-        self.platform_combo.pack(side=tk.LEFT, padx=(0, 8))
-
         ms.label(top, "Mode:", surface="surface", muted=ms.is_modern, retro_size=8).pack(side=tk.LEFT, padx=(0, 4))
         self.mode_combo = ms.combobox(
             top,
             variable=self.mode_var,
-            values=list(PLATFORM_SPECS[self.project.platform]["modes"].keys()),
+            values=list(PLATFORM_SPECS["c64"]["modes"].keys()),
             command=self._on_mode_change,
             width=115,
             height=30,
@@ -354,7 +339,7 @@ class SpriteStudioWindow:
         self.size_combo = ms.combobox(
             top,
             variable=self.size_var,
-            values=[f"{w}x{h}" for w, h in PLATFORM_SPECS[self.project.platform]["sizes"]],
+            values=[f"{w}x{h}" for w, h in PLATFORM_SPECS["c64"]["sizes"]],
             command=self._on_size_change,
             width=82,
             height=30,
@@ -364,7 +349,7 @@ class SpriteStudioWindow:
         self.preset_combo = ms.combobox(
             top,
             variable=self.preset_var,
-            values=["Airwolf (MC)", "Airwolf (Hi-Res)", "Commodore Logo", "Blank Frame"],
+            values=["Commodore Logo", "Blank Frame"],
             command=self._on_preset_selected,
             width=136,
             height=30,
@@ -1336,38 +1321,15 @@ class SpriteStudioWindow:
             self.redo_btn.configure(state=tk.NORMAL if self._redo_stack else tk.DISABLED)
 
     # -------------------------------------------------------------------------
-    # Platform / Mode / Size / Preset Switching
+    # Mode / Size / Preset Switching
     # -------------------------------------------------------------------------
 
     def _on_name_changed(self) -> None:
         if self.name_var:
-            clean = self.name_var.get().strip().replace(" ", "_") or "hero_spr"
+            clean = self.name_var.get().strip().replace(" ", "_") or "c64_logo"
             self.project.name = clean
             if self.active_right_tab == "export":
                 self._refresh_code_preview()
-
-    def _on_platform_change(self, new_plat: str) -> None:
-        if new_plat not in PLATFORM_SPECS:
-            return
-        self.push_undo_state()
-        spec = PLATFORM_SPECS[new_plat]
-        mode = spec["default_mode"]
-        w, h = spec["default_width"], spec["default_height"]
-        self.project = SpriteAnimationProject(
-            name=self.project.name,
-            platform=new_plat,
-            mode=mode,
-            width=w,
-            height=h,
-            fps=self.project.fps,
-        )
-        self.current_frame_idx = 0
-        self.active_slot = 2 if (new_plat == "c64" and mode == "multicolor") else 1
-        self._sync_platform_combos()
-        self._rebuild_slot_buttons()
-        self._rebuild_palette_swatches()
-        self._refresh_all()
-        self._set_status(f"Switched platform to {spec['name']} ({mode}, {w}x{h})")
 
     def _on_mode_change(self, new_mode: str) -> None:
         spec = PLATFORM_SPECS[self.project.platform]
@@ -1418,15 +1380,7 @@ class SpriteStudioWindow:
 
     def _on_preset_selected(self, preset_name: str) -> None:
         self.push_undo_state()
-        if preset_name == "Airwolf (MC)":
-            f = _legacy_sprite_to_frame(create_multicolor_airwolf_sprite(), name="airwolf_mc")
-            self.project = SpriteAnimationProject(name="airwolf", platform="c64", mode="multicolor", width=24, height=21, frames=[f])
-            self.active_slot = 2
-        elif preset_name == "Airwolf (Hi-Res)":
-            f = _legacy_sprite_to_frame(create_airwolf_sprite(), name="airwolf_hr")
-            self.project = SpriteAnimationProject(name="airwolf_hr", platform="c64", mode="hires", width=24, height=21, frames=[f])
-            self.active_slot = 1
-        elif preset_name == "Commodore Logo":
+        if preset_name == "Commodore Logo":
             f = _legacy_sprite_to_frame(create_commodore_logo_sprite(), name="c64_logo")
             self.project = SpriteAnimationProject(name="c64_logo", platform="c64", mode="multicolor", width=24, height=21, frames=[f])
             self.active_slot = 2
@@ -1444,9 +1398,7 @@ class SpriteStudioWindow:
         self._set_status(f"Loaded preset: {preset_name}")
 
     def _sync_platform_combos(self) -> None:
-        spec = PLATFORM_SPECS[self.project.platform]
-        if self.platform_var:
-            self.platform_var.set(self.project.platform)
+        spec = PLATFORM_SPECS["c64"]
         if self.mode_var:
             self.mode_var.set(self.project.mode)
         if self.size_var:
@@ -1480,27 +1432,12 @@ class SpriteStudioWindow:
     # -------------------------------------------------------------------------
 
     def _slot_labels_for_current(self) -> List[Tuple[int, str]]:
-        p, m = self.project.platform, self.project.mode
-        if p == "c64":
-            if m == "hires":
-                return [(0, "0: Trans/BG"), (1, "1: Sprite ($D027)")]
-            if m == "overlay":
-                return [(0, "0: Trans"), (1, "1: MC1 ($D025)"), (2, "2: Main ($D027)"), (3, "3: MC2 ($D026)"), (4, "4: Outline ($D028)")]
-            return [(0, "0: Trans/BG"), (1, "1: MC1 ($D025)"), (2, "2: Main ($D027)"), (3, "3: MC2 ($D026)")]
-        if p == "bbc_micro":
-            if m == "mode2":
-                return [(i, f"{i}: Color {i}") for i in range(8)]
-            if m == "mode1":
-                return [(0, "0: BG"), (1, "1: Slot 1"), (2, "2: Slot 2"), (3, "3: Slot 3")]
-            return [(0, "0: BG"), (1, "1: Ink")]
-        if p == "zx_spectrum":
-            if m == "mono_mask":
-                return [(0, "0: Trans"), (1, "1: Ink")]
-            return [(0, "0: Trans/Paper"), (self.active_slot if self.active_slot > 0 else 15, f"Ink #{self.active_slot or 15}")]
-        # ZX Next
-        if m == "next_4bit":
-            return [(i, f"Slot {i:X}") for i in range(8)]
-        return [(0, "0: Trans ($E3)"), (self.active_slot if self.active_slot > 0 else 0xFF, f"Color ${self.active_slot or 0xFF:02X}")]
+        m = self.project.mode
+        if m == "hires":
+            return [(0, "0: Trans/BG"), (1, "1: Sprite ($D027)")]
+        if m == "overlay":
+            return [(0, "0: Trans"), (1, "1: MC1 ($D025)"), (2, "2: Main ($D027)"), (3, "3: MC2 ($D026)"), (4, "4: Outline ($D028)")]
+        return [(0, "0: Trans/BG"), (1, "1: MC1 ($D025)"), (2, "2: Main ($D027)"), (3, "3: MC2 ($D026)")]
 
     def _rebuild_slot_buttons(self) -> None:
         if self.slots_container is None:
@@ -1553,20 +1490,9 @@ class SpriteStudioWindow:
             child.destroy()
         self.palette_buttons.clear()
 
-        pal = get_platform_palette(self.project.platform)
-        # For 256-color ZX Next, show a curated 32-color high-utility retro swatch grid
-        if len(pal) > 32:
-            indices = [
-                0x00, 0xFF, 0xE0, 0xFC, 0x1C, 0x1F, 0x03, 0xE3,
-                0xA0, 0xF0, 0xF4, 0xDC, 0x14, 0x1B, 0x0B, 0x83,
-                0x60, 0xC4, 0xE8, 0xB8, 0x0C, 0x16, 0x02, 0x62,
-                0x24, 0x49, 0x6D, 0x92, 0xB6, 0xDB, 0xFA, 0x7F,
-            ]
-            shown = [pal[i] for i in indices]
-            cols = 8
-        else:
-            shown = pal
-            cols = 4 if len(pal) <= 8 else 8
+        pal = get_platform_palette("c64")
+        shown = pal
+        cols = 8
 
         grid_f = self.ms.frame(self.palette_container, surface="surface")
         grid_f.pack(fill=tk.X)
@@ -1596,18 +1522,7 @@ class SpriteStudioWindow:
             self.palette_buttons.append(sw)
 
     def on_palette_swatch_click(self, color_id: int) -> None:
-        f = self.current_frame
-        if (self.project.platform == "zx_spectrum" and self.project.mode == "attr_8x8") or (
-            self.project.platform == "zx_next" and self.project.mode == "next_8bit"
-        ):
-            self.active_slot = color_id
-            if self.active_tool == "eraser" and color_id > 0:
-                self.set_tool("pen")
-            self._rebuild_slot_buttons()
-            self._set_status(f"Selected hardware color #{color_id:02X}")
-            return
-
-        # Assign chosen hardware color to the active slot across all frames (consistent sprite palette!)
+        # Assign chosen C64 hardware color to the active slot across all frames (consistent sprite palette!)
         self.push_undo_state()
         slot_idx = max(0, self.active_slot)
         for frame in self.project.frames:
@@ -1687,15 +1602,8 @@ class SpriteStudioWindow:
                     width=1 if show_grid else 0,
                 )
 
-        # Draw 8x8 cell guides for ZX Spectrum or 24x21 meta-sprite tile borders for C64
-        if self.project.platform == "zx_spectrum":
-            for gx in range(0, f.width + 1, 8):
-                px_x = ox + (gx // f.step_x) * cell_w
-                c.create_line(px_x, oy, px_x, oy + f.height * cell_h, fill="#F59E0B", width=1, dash=(3, 3))
-            for gy in range(0, f.height + 1, 8):
-                px_y = oy + gy * cell_h
-                c.create_line(ox, px_y, ox + logical_w * cell_w, px_y, fill="#F59E0B", width=1, dash=(3, 3))
-        elif self.project.platform == "c64" and (f.width > 24 or f.height > 21):
+        # Draw 24x21 meta-sprite tile borders for C64 multi-tile sprites
+        if f.width > 24 or f.height > 21:
             for gx in range(24, f.width, 24):
                 px_x = ox + (gx // f.step_x) * cell_w
                 c.create_line(px_x, oy, px_x, oy + f.height * cell_h, fill="#38BDF8", width=2)
@@ -2635,11 +2543,16 @@ class SpriteStudioWindow:
             ok, msg = self.on_reinsert_sprite_group(grp, frames)
         elif grp.file_path is not None and grp.file_path.is_file():
             try:
-                orig_text = grp.file_path.read_text(encoding="utf-8")
-                updated_text = reinsert_sprite_group(orig_text, grp, frames)
-                grp.file_path.write_text(updated_text, encoding="utf-8")
+                orig_text = grp.file_path.read_bytes().decode("utf-8")
+                res = reinsert_sprite_group_detailed(orig_text, grp, frames)
+                grp.file_path.write_bytes(res.updated_text.encode("utf-8"))
                 ok = True
-                msg = f"✓ Re-inserted {len(frames)} frame(s) of '{grp.name}' into {grp.file_path.name}!"
+                loc = f"L{res.start_line}" if res.start_line == res.end_line else f"L{res.start_line}-L{res.end_line}"
+                suffix = f" ({res.note})" if res.note else ""
+                msg = (
+                    f"✓ Re-inserted {res.frames_written} frame(s) of '{grp.name}' into "
+                    f"{grp.file_path.name} at {loc} ({res.bytes_changed} byte{'s' if res.bytes_changed != 1 else ''} changed){suffix}."
+                )
             except Exception as exc:
                 ok = False
                 msg = f"✗ Re-insert failed: {exc}"
@@ -2648,8 +2561,6 @@ class SpriteStudioWindow:
             msg = "Cannot re-insert: no editor callback or file path available."
 
         if ok:
-            if grp.format_kind == "asm_addr_dump" and len(frames) > len(grp.frame_spans):
-                msg += f" (patched first {len(grp.frame_spans)} of {len(frames)} frames in-place to preserve fixed RAM addresses)"
             # Re-scan so offsets stay fresh for subsequent edits & re-insertions
             refreshed = self.action_scan_game_sprites(
                 folder=self._last_scan_folder if grp.source_kind == "file" and self.on_scan_game_sprites is None else None

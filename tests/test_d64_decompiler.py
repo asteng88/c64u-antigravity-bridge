@@ -158,15 +158,33 @@ def test_decompile_prg_with_basic_and_vic():
     assert result.sys_address == 2064
     assert result.instruction_count >= 5
 
-    # Verify caution prompt embedded in assembly and python
-    assert "ETHICAL USE & COPYRIGHT CAUTION" in result.assembly
-    assert "Learn from it, but don't be a thief!" in result.assembly
-    assert "ETHICAL USE & COPYRIGHT CAUTION" in result.python
+    # Verify ethical caution banner is NOT inserted into decompiled assembly or python
+    assert "ETHICAL USE & COPYRIGHT CAUTION" not in result.assembly
+    assert "Learn from it, but don't be a thief!" not in result.assembly
+    assert "ETHICAL USE & COPYRIGHT CAUTION" not in result.python
 
-    # Verify KickAssembler header
+    # Verify KickAssembler header & exact origin alignment (no +3 byte drift after BasicUpstart2!)
     assert ":BasicUpstart2(" in result.assembly
+    assert '* = $080d "BORDER_TEST Machine Code"' in result.assembly
+    assert '* = $080d "BORDER_TEST"' in result.python
     assert "VIC_BORDER_COLOR" in result.assembly
     assert "VIC_BG_COLOR0" in result.assembly
+
+    # Re-compile with KickAssembler if available and verify zero address drift (entry_main == $0810)
+    from c64u_bridge.compiler import CrossCompiler
+    comp = CrossCompiler()
+    if comp.kickass_jar and Path(comp.kickass_jar).is_file():
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            asm_p = Path(td) / "border_test.asm"
+            prg_p = Path(td) / "border_test.prg"
+            asm_p.write_text(result.assembly, encoding="utf-8")
+            cres = comp.compile(asm_p, output_prg=prg_p, assembler="kickass")
+            assert cres.success, cres.error_message
+            assert prg_p.stat().st_size == len(full_prg)
+            sym_p = asm_p.with_suffix(".sym")
+            if sym_p.exists():
+                assert ".label entry_main=$810" in sym_p.read_text(encoding="utf-8")
 
 
 def test_decompile_d64_file(tmp_path):

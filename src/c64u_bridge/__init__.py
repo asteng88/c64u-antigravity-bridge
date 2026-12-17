@@ -65,9 +65,7 @@ from .sprite import (
     SpriteMode,
     SpriteTool,
     copy_to_clipboard,
-    create_airwolf_sprite,
     create_commodore_logo_sprite,
-    create_multicolor_airwolf_sprite,
 )
 from .symbols import (
     DebugSymbol,
@@ -123,11 +121,9 @@ __all__ = [
     "chip_packet",
     "classify_build_error",
     "copy_to_clipboard",
-    "create_airwolf_sprite",
     "create_commodore_logo_sprite",
     "create_crt",
     "create_d64",
-    "create_multicolor_airwolf_sprite",
     "crt_header",
     "deploy_to_c64u_ftp",
     "diff_memory_snapshots",

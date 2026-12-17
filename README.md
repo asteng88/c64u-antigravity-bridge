@@ -29,7 +29,7 @@ An authentic **Commodore 64 Ultimate Multi-Language IDE (`C64U Studio`)**, compl
 * **🚀 "Made For U(ltimate)" Template & 1 MHz Compatibility Check**:
   * New **Made For U(ltimate)** game starter template (`GAMES → MADE FOR U [NEW]`) featuring runtime 1750 REU (`$DF00-$DF0A`) and Turbo-mode detection, paired with a strict stock **1 MHz + no-REU compatibility check** (`1MHZ CHECK [MFU]` / `game_check.py --check-1mhz`).
 * **🖥️ Unified `C64U Studio` Multi-Language IDE (`c64u-studio` / `C64U-Studio.bat`)**:
-  * Upgraded and renamed the legacy TUI into **C64 Studio** (`src/c64u_bridge/c64_studio.py`, with `tui.py` preserved as a backwards-compatible shim) and made it the single default development hub (retiring redundant standalone interactive CLI subcommands and removing legacy ZX Spectrum themes for a pure Commodore 64 aesthetic).
+  * Upgraded and renamed the legacy TUI into **C64U Studio** (`src/c64u_bridge/c64_studio.py`, with `tui.py` preserved as a backwards-compatible shim) and made it the single default development hub (retiring redundant standalone interactive CLI subcommands for a pure Commodore 64 aesthetic).
   * Authentic `LOAD "C64-BRIDGE",8,1` startup animation with animated VIC-II fast-loader raster bars, a configurable end-of-boot pause, and the embedded **Pet Me 64** (`PetMe64.ttf`) bitmap font.
 * **🤖 Built-in Google Antigravity CLI (`agy`) Integration**:
   * **Live AI Prompt Bar (`Shift+F12` / `Alt+A`) & AI Console (`5:AGY AI`)**: Prompt Antigravity directly from inside C64 Studio; responses stream live into the CRT console and generated `.asm`, `.c`, or `.py` code blocks auto-apply straight into the active editor for 1-key DMA execution (`F5`).
@@ -140,7 +140,7 @@ Every project in **C64 Studio** follows a clean three-step hardware workflow:
 | **`Shift+F7`** | Cold Reboot C64U |
 | **`Shift+F8` / `Ctrl+Q`** | Quit C64 Studio |
 | **`Shift+F9`** | Compile & Package 35-Track 1541 `.d64` Floppy Disk Image |
-| **`Shift+F10`** | Launch HTML5 **VIC-II Retro Sprite Studio** in Browser |
+| **`Shift+F10`** | Launch Native Python **C64 Sprite & Animation Studio** |
 | **`Shift+F11`** | Capture & View **Automated Deployment Validation Report** |
 | **`Shift+F12` / `Alt+A`** | Focus **Google Antigravity CLI (`agy`) Prompt Bar** & `5:AGY AI` Console |
 | **`Ctrl+K`** | Open **Antigravity CLI (`agy`) Auto-Detect, Installer & MCP Wizard** |

@@ -116,20 +116,20 @@ def test_sprite_asm_generation():
     assert ".byte $80, $00, $00" in hex_asm
 
 
-def test_multicolor_airwolf_and_vic2_setup():
-    from c64u_bridge.sprite import create_multicolor_airwolf_sprite
-    s = create_multicolor_airwolf_sprite()
+def test_commodore_logo_and_vic2_setup():
+    from c64u_bridge.sprite import create_commodore_logo_sprite
+    s = create_commodore_logo_sprite()
     assert s.mode == SpriteMode.MULTICOLOR
-    assert s.color == C64Color.WHITE.value
+    assert s.color == C64Color.LIGHT_GREY.value
     assert s.extra_color_1 == C64Color.RED.value
-    assert s.extra_color_2 == C64Color.YELLOW.value
+    assert s.extra_color_2 == C64Color.BLUE.value
 
     # Verify multiple distinct color values within same sprite boundary
     values = set()
     for row in s.grid:
         for val in row:
             values.add(val)
-    # Must have 0 (bg), 1 (red), 2 (white), 3 (yellow)
+    # Must have 0 (bg), 1 (red), 2 (light grey), 3 (blue)
     assert 0 in values
     assert 1 in values
     assert 2 in values
@@ -137,8 +137,8 @@ def test_multicolor_airwolf_and_vic2_setup():
 
     # Test VIC-II setup assembly generation
     vic_asm = s.get_vic2_setup_asm(0)
-    assert "sta $d027 + 0" in vic_asm # Sprite 0 color
-    assert "sta $d025" in vic_asm     # Extra Color 1
-    assert "sta $d026" in vic_asm     # Extra Color 2
-    assert "sta $d01c" in vic_asm     # Multicolor register
+    assert "sta $d027 + 0" in vic_asm  # Sprite 0 color
+    assert "sta $d025" in vic_asm      # Extra Color 1
+    assert "sta $d026" in vic_asm      # Extra Color 2
+    assert "sta $d01c" in vic_asm      # Multicolor register
 

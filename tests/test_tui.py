@@ -58,7 +58,6 @@ def test_font_registration_and_credits():
 
     assert "Commodore 64" in THEMES
     assert "C64 Phosphor" not in THEMES
-    assert "ZX Spectrum" not in THEMES
     assert THEMES["Commodore 64"]["border_idle"] == "#70A4B2"
     assert THEMES["Commodore 64"]["paper"] == "#352879"
     assert "PetMe64.ttf" in FONT_CREDITS_TEXT
@@ -399,8 +398,8 @@ def test_decompile_d64_action_flow(tk_app, tmp_path):
     py_content = app.py_text.get("1.0", "end-1c")
     assert app._active_tab == "tab-asm"
     assert "VIC_BORDER_COLOR" in asm_content
-    assert "ETHICAL USE & COPYRIGHT CAUTION" in asm_content
-    assert "Learn from it, but don't be a thief!" in asm_content
+    assert "ETHICAL USE & COPYRIGHT CAUTION" not in asm_content
+    assert "Learn from it, but don't be a thief!" not in asm_content
     assert "COLOR TEST" in asm_content
     assert "asm(" in py_content
 

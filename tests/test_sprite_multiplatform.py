@@ -5,6 +5,7 @@ from PIL import Image, ImageDraw
 import pytest
 
 from c64u_bridge.sprite import (
+    PLATFORM_SPECS,
     MultiPlatformSpriteFrame,
     PlatformType,
     SpriteAnimationProject,
@@ -26,14 +27,13 @@ from c64u_bridge.sprite_studio_window import SpriteStudioWindow
 
 
 # =============================================================================
-# 1. Multi-Platform Palettes & Hardware Byte / Assembly Encoders
+# 1. C64 Palette & Hardware Byte / Assembly Encoders
 # =============================================================================
 
 def test_platform_palettes():
+    assert list(PLATFORM_SPECS.keys()) == ["c64"]
+    assert [p.value for p in PlatformType] == ["c64"]
     assert len(get_platform_palette(PlatformType.C64)) == 16
-    assert len(get_platform_palette(PlatformType.ZX_SPECTRUM)) == 16
-    assert len(get_platform_palette(PlatformType.ZX_NEXT)) == 256
-    assert len(get_platform_palette(PlatformType.BBC_MICRO)) == 8
 
 
 def test_c64_overlay_and_metasprite_bytes_and_asm():
@@ -63,73 +63,6 @@ def test_c64_overlay_and_metasprite_bytes_and_asm():
 
     run_asm = proj.export_code("c64_runnable_prg_asm")
     assert "BasicUpstart2(start)" in run_asm
-
-
-def test_zx_spectrum_bytes_and_sjasm():
-    # 16x16 ULA attribute sprite -> 32 bitmap bytes, 32 mask bytes, 4 attribute bytes (2x2 8x8 cells)
-    f = MultiPlatformSpriteFrame(platform="zx_spectrum", mode="attr_8x8", width=16, height=16)
-    f.set_pixel(0, 0, 10)  # Bright Red in cell (0,0)
-    f.set_pixel(8, 8, 12)  # Bright Green in cell (1,1)
-    bmp, msk, attrs = f.to_zx_spectrum_bytes()
-    assert len(bmp) == 32
-    assert len(msk) == 32
-    assert len(attrs) == 4
-    assert bmp[0] & 0x80 == 0x80
-    assert msk[0] & 0x80 == 0x00  # Opaque pixel has mask bit 0
-
-    proj = SpriteAnimationProject(name="zx_hero", platform="zx_spectrum", mode="attr_8x8", width=16, height=16, frames=[f])
-    sjasm = proj.export_code("zx_sjasm")
-    assert "DEFB" in sjasm
-    assert "zx_hero_frame_0_attrs:" in sjasm
-
-
-def test_zx_next_8bit_and_4bit_bytes_and_asm():
-    # 16x16 8-bit Next sprite = 256 bytes ($E3 transparent)
-    f8 = MultiPlatformSpriteFrame(platform="zx_next", mode="next_8bit", width=16, height=16)
-    f8.set_pixel(0, 0, 0)     # Transparent -> $E3
-    f8.set_pixel(1, 0, 0xFC)  # Yellow
-    raw8 = f8.to_zx_next_bytes()
-    assert len(raw8) == 256
-    assert raw8[0] == 0xE3
-    assert raw8[1] == 0xFC
-
-    # 16x16 4-bit Next sprite = 128 bytes (2 nibbles per byte)
-    f4 = MultiPlatformSpriteFrame(platform="zx_next", mode="next_4bit", width=16, height=16)
-    f4.set_pixel(0, 0, 3)
-    f4.set_pixel(1, 0, 12)
-    raw4 = f4.to_zx_next_bytes()
-    assert len(raw4) == 128
-    assert raw4[0] == (3 << 4) | 12
-
-    proj = SpriteAnimationProject(name="next_spr", platform="zx_next", mode="next_8bit", width=16, height=16, frames=[f8])
-    asm = proj.export_code("next_sjasm")
-    assert "NEXTREG $15" in asm
-    assert "SPRITE_PATTERN_PORT" in asm
-
-
-def test_bbc_micro_mode1_mode2_mode4_interleaved_bytes():
-    # Mode 2: 24x21 grid with step_x=2 -> 12 logical double-wide pixels per row -> 6 bytes/row * 21 rows = 126 bytes
-    f_m2 = MultiPlatformSpriteFrame(platform="bbc_micro", mode="mode2", width=24, height=21, color_slots=list(range(8)))
-    # Set left pixel (col 0..1) = 5 (0b0101, Magenta), right pixel (col 2..3) = 3 (0b0011, Yellow)
-    f_m2.set_pixel(0, 0, 5)
-    f_m2.set_pixel(2, 0, 3)
-    raw_m2 = f_m2.to_bbc_micro_bytes()
-    assert len(raw_m2) == 6 * 21
-    # Expected interleaved byte for c0=5 (0101), c1=3 (0011):
-    # b7=0, b6=0, b5=1, b4=0, b3=0, b2=1, b1=1, b0=1 -> 0b00100111 = 0x27
-    assert raw_m2[0] == 0x27
-
-    # Mode 1: 16x16, 4 pixels per byte -> 4 bytes/row * 16 rows = 64 bytes
-    f_m1 = MultiPlatformSpriteFrame(platform="bbc_micro", mode="mode1", width=16, height=16, color_slots=[0, 1, 3, 7])
-    f_m1.set_pixel(0, 0, 3)  # Logical 3 (binary 11) -> sets bit 7 and bit 3 -> 0x88
-    raw_m1 = f_m1.to_bbc_micro_bytes()
-    assert len(raw_m1) == 64
-    assert raw_m1[0] == 0x88
-
-    proj = SpriteAnimationProject(name="bbc_ship", platform="bbc_micro", mode="mode1", width=16, height=16, frames=[f_m1])
-    beeb_asm = proj.export_code("bbc_beebasm")
-    assert "EQUB" in beeb_asm
-    assert ".bbc_ship_palette" in beeb_asm
 
 
 # =============================================================================
@@ -168,19 +101,6 @@ def test_ai_sprite_defading_and_cielab_quantizer():
     for y in range(21):
         for x in range(0, 24, 2):
             assert c64_frame.grid[y][x] == c64_frame.grid[y][x + 1]
-
-    # Quantize same image to ZX Spectrum attr_8x8 and verify max 2 colors per 8x8 block
-    zx_grid = smart_grid_downsample(cleaned, target_w=16, target_h=16, step_x=1)
-    zx_frame = quantize_to_platform(zx_grid, platform="zx_spectrum", mode="attr_8x8")
-    for cy in range(2):
-        for cx in range(2):
-            cell_colors = {
-                zx_frame.grid[cy * 8 + dy][cx * 8 + dx]
-                for dy in range(8)
-                for dx in range(8)
-                if zx_frame.grid[cy * 8 + dy][cx * 8 + dx] > 0
-            }
-            assert len(cell_colors) <= 2
 
 
 def test_sprite_sheet_slicer_grid_and_islands():
@@ -237,11 +157,11 @@ def test_keyframe_tweening_and_motion_presets():
 
 
 # =============================================================================
-# 4. Native Python Sprite Studio Window (Multi-Platform, Tidy-Up, Animate & Export)
+# 4. Native Python C64 Sprite Studio Window (Commodore Logo, Tidy-Up, Animate & Export)
 # =============================================================================
 
 def test_native_python_sprite_studio_window_full_workflow(tmp_path):
-    """Verify native Python SpriteStudioWindow replaces HTML/JS with full upgraded workflow."""
+    """Verify native Python C64 SpriteStudioWindow starts with Commodore Logo and runs full workflow."""
     from c64u_bridge.c64_studio import C64StudioApp
 
     root = getattr(tk, "_default_root", None)
@@ -258,6 +178,10 @@ def test_native_python_sprite_studio_window_full_workflow(tmp_path):
     studio = app._sprite_studio_window
     assert isinstance(studio, SpriteStudioWindow)
     assert studio.win is not None and studio.win.winfo_exists()
+    assert studio.project.platform == "c64"
+    assert studio.project.name == "c64_logo"
+    assert studio.preset_var.get() == "Commodore Logo"
+    assert not hasattr(studio, "platform_combo")
 
     # 1. Drawing tools, transforms, and Undo/Redo
     studio.action_clear_frame()
@@ -268,11 +192,7 @@ def test_native_python_sprite_studio_window_full_workflow(tmp_path):
     studio.undo()
     assert studio.current_frame.width == 24
 
-    # 2. Switch platform to BBC Micro Mode 2 and import a PNG sprite image with AI de-fade tidy-up
-    studio._on_platform_change("bbc_micro")
-    assert studio.project.platform == "bbc_micro"
-    assert studio.project.mode == "mode2"
-
+    # 2. Import a PNG sprite image with AI de-fade tidy-up into C64 Multicolor
     img = Image.new("RGBA", (24, 21), (0, 0, 0, 255))
     draw = ImageDraw.Draw(img)
     draw.ellipse([4, 3, 20, 17], fill=(255, 255, 0, 255))
@@ -291,16 +211,15 @@ def test_native_python_sprite_studio_window_full_workflow(tmp_path):
     studio.action_tween_next_frame()
     assert len(studio.project.frames) == 6
 
-    # 4. Export BeebASM, PNG sheet, Animated GIF & send directly into C64U Studio editor
-    code = studio.project.export_code("bbc_beebasm")
-    assert "EQUB" in code
+    # 4. Export KickAssembler, PNG sheet, Animated GIF & send directly into C64U Studio editor
+    code = studio.project.export_code("c64_kickass")
+    assert ".align $40" in code
     assert len(studio.project.to_png_sheet_bytes(scale=2)) > 20
     assert len(studio.project.to_animated_gif_bytes(scale=3)) > 20
 
-    studio._on_platform_change("c64")
     studio.action_send_to_studio_editor()
     root.update_idletasks()
-    assert "setup_hero_spr_colors:" in app.asm_text.get("1.0", "end-1c")
+    assert "setup_c64_logo_colors:" in app.asm_text.get("1.0", "end-1c")
 
     # 5. Verify legacy HTML/JS files are deleted
     from pathlib import Path

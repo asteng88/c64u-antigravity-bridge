@@ -420,87 +420,6 @@ def copy_to_clipboard(text: str) -> bool:
     return False
 
 
-def create_airwolf_sprite() -> Sprite:
-    """Create a default sleek supersonic helicopter sprite in Hires mode."""
-    s = Sprite(mode=SpriteMode.HIRES, color=C64Color.WHITE.value)
-    rows = [
-        "000000000000000000000000",
-        "000001111111111111000000",
-        "000000000011000000000000",
-        "000000000011000000000000",
-        "000000001111110000000000",
-        "000001111111111100000000",
-        "000111111111111111000000",
-        "001111001111111111110000",
-        "011111001111111111111100",
-        "111111111111111111111110",
-        "111111111111111111111111",
-        "011111111111111111111110",
-        "001111111111111111110000",
-        "000011111111111111000000",
-        "000000111111111100000000",
-        "000000001100001100000000",
-        "000000001100001100000000",
-        "000000111111111111000000",
-        "000000000000000000000000",
-        "000000000000000000000000",
-        "000000000000000000000000",
-    ]
-    for y, r in enumerate(rows):
-        for x, ch in enumerate(r):
-            if ch == "1":
-                s.set_pixel(x, y, 1)
-    return s
-
-
-def create_multicolor_airwolf_sprite() -> Sprite:
-    """
-    Create a sleek Airwolf helicopter using 3 distinct simultaneous colors
-    within the same 24x21 VIC-II sprite boundary:
-    0 = %00 Transparent / Background ($D021)
-    1 = %01 Extra Color 1 ($D025): Red ($02) - ADF weapon pods, turbos, markings
-    2 = %10 Individual Sprite Color ($D027): White ($01) - Fuselage body, rotor, nose
-    3 = %11 Extra Color 2 ($D026): Yellow ($07) - Cockpit windshield & turbine flare
-    """
-    s = Sprite(
-        mode=SpriteMode.MULTICOLOR,
-        color=C64Color.WHITE.value,
-        extra_color_1=C64Color.RED.value,
-        extra_color_2=C64Color.YELLOW.value,
-        bg_color=C64Color.BLACK.value,
-    )
-    mc_rows = [
-        "000000000000",
-        "002222222200",  # Rotor blade (White 2)
-        "000002000000",  # Rotor mast (White 2)
-        "000002000000",  # Rotor mast (White 2)
-        "000022200000",  # Engine housing (White 2)
-        "000222220000",  # Fuselage upper spine
-        "002233222000",  # Cockpit windshield (Yellow 3) + Fuselage (White 2)
-        "022333222200",  # Canopy (Yellow 3)
-        "222222222210",  # Fuselage (White 2) + ADF Pod (Red 1)
-        "222222221111",  # Shark nose + 30mm chain guns (Red 1)
-        "222222222220",  # Sleek underbody
-        "022222222200",  # Lower fuselage
-        "002222222000",  # Tailboom root
-        "000222220000",  # Tapered tailboom
-        "000022200000",  # Tailboom
-        "000001000000",  # Tactical sensor / weapon (Red 1)
-        "000011100000",  # Retractable landing skids (Red 1)
-        "000000000000",
-        "000000000000",
-        "000000000000",
-        "000000000000",
-    ]
-    for y, r in enumerate(mc_rows):
-        for x, ch in enumerate(r):
-            val = int(ch)
-            if val > 0:
-                s.set_pixel(x * 2, y, val)
-    return s
-
-
-
 def create_commodore_logo_sprite() -> Sprite:
     """
     Create the iconic Commodore (C=) 'chicken lips' logo as a 24x21 multicolor sprite:
@@ -548,14 +467,11 @@ def create_commodore_logo_sprite() -> Sprite:
 
 
 # =============================================================================
-# Multi-Platform Retro Sprite Engine (C64, ZX Spectrum, ZX Next, BBC Micro)
+# Commodore 64 VIC-II Sprite & Animation Engine
 # =============================================================================
 
 class PlatformType(str, Enum):
     C64 = "c64"
-    ZX_SPECTRUM = "zx_spectrum"
-    ZX_NEXT = "zx_next"
-    BBC_MICRO = "bbc_micro"
 
 
 def hex_to_rgb(hex_str: str) -> Tuple[int, int, int]:
@@ -570,53 +486,6 @@ def hex_to_rgb(hex_str: str) -> Tuple[int, int, int]:
 
 C64_PALETTE: List[Dict[str, Any]] = [
     {"id": c.value, "name": c.label, "hex": c.hex_code} for c in C64Color
-]
-
-ZX_SPECTRUM_PALETTE: List[Dict[str, Any]] = [
-    {"id": 0, "name": "Black", "hex": "#000000", "ink": 0, "bright": 0},
-    {"id": 1, "name": "Blue", "hex": "#0000D7", "ink": 1, "bright": 0},
-    {"id": 2, "name": "Red", "hex": "#D70000", "ink": 2, "bright": 0},
-    {"id": 3, "name": "Magenta", "hex": "#D700D7", "ink": 3, "bright": 0},
-    {"id": 4, "name": "Green", "hex": "#00D700", "ink": 4, "bright": 0},
-    {"id": 5, "name": "Cyan", "hex": "#00D7D7", "ink": 5, "bright": 0},
-    {"id": 6, "name": "Yellow", "hex": "#D7D700", "ink": 6, "bright": 0},
-    {"id": 7, "name": "White", "hex": "#D7D7D7", "ink": 7, "bright": 0},
-    {"id": 8, "name": "Bright Black", "hex": "#000000", "ink": 0, "bright": 1},
-    {"id": 9, "name": "Bright Blue", "hex": "#0000FF", "ink": 1, "bright": 1},
-    {"id": 10, "name": "Bright Red", "hex": "#FF0000", "ink": 2, "bright": 1},
-    {"id": 11, "name": "Bright Magenta", "hex": "#FF00FF", "ink": 3, "bright": 1},
-    {"id": 12, "name": "Bright Green", "hex": "#00FF00", "ink": 4, "bright": 1},
-    {"id": 13, "name": "Bright Cyan", "hex": "#00FFFF", "ink": 5, "bright": 1},
-    {"id": 14, "name": "Bright Yellow", "hex": "#FFFF00", "ink": 6, "bright": 1},
-    {"id": 15, "name": "Bright White", "hex": "#FFFFFF", "ink": 7, "bright": 1},
-]
-
-
-def _build_zx_next_palette() -> List[Dict[str, Any]]:
-    pal: List[Dict[str, Any]] = []
-    for idx in range(256):
-        r3 = (idx >> 5) & 0x07
-        g3 = (idx >> 2) & 0x07
-        b2 = idx & 0x03
-        r = int(round(r3 * 255 / 7.0))
-        g = int(round(g3 * 255 / 7.0))
-        b = int(round(b2 * 255 / 3.0))
-        name = "Transparent ($E3)" if idx == 0xE3 else f"RGB332 #{idx:02X}"
-        pal.append({"id": idx, "name": name, "hex": f"#{r:02X}{g:02X}{b:02X}"})
-    return pal
-
-
-ZX_NEXT_PALETTE: List[Dict[str, Any]] = _build_zx_next_palette()
-
-BBC_MICRO_PALETTE: List[Dict[str, Any]] = [
-    {"id": 0, "name": "Black", "hex": "#000000"},
-    {"id": 1, "name": "Red", "hex": "#FF0000"},
-    {"id": 2, "name": "Green", "hex": "#00FF00"},
-    {"id": 3, "name": "Yellow", "hex": "#FFFF00"},
-    {"id": 4, "name": "Blue", "hex": "#0000FF"},
-    {"id": 5, "name": "Magenta", "hex": "#FF00FF"},
-    {"id": 6, "name": "Cyan", "hex": "#00FFFF"},
-    {"id": 7, "name": "White", "hex": "#FFFFFF"},
 ]
 
 PLATFORM_SPECS: Dict[str, Dict[str, Any]] = {
@@ -638,82 +507,26 @@ PLATFORM_SPECS: Dict[str, Dict[str, Any]] = {
             ("c64_runnable_prg_asm", "Runnable C64 Preview (.asm)"),
         ],
     },
-    "zx_spectrum": {
-        "name": "ZX Spectrum (ULA)",
-        "default_mode": "attr_8x8",
-        "default_width": 16,
-        "default_height": 16,
-        "sizes": [(16, 16), (16, 24), (24, 24), (32, 32)],
-        "modes": {
-            "attr_8x8": {"label": "ULA 8x8 Attribute Color", "step_x": 1, "slots": 16},
-            "mono_mask": {"label": "Monochrome Bitmap + Mask", "step_x": 1, "slots": 2},
-        },
-        "exports": [("zx_sjasm", "SjASMPlus Z80 (.asm)")],
-    },
-    "zx_next": {
-        "name": "ZX Spectrum Next",
-        "default_mode": "next_8bit",
-        "default_width": 16,
-        "default_height": 16,
-        "sizes": [(16, 16), (32, 32)],
-        "modes": {
-            "next_8bit": {"label": "8-bit 256-Color ($E3 Trans)", "step_x": 1, "slots": 256},
-            "next_4bit": {"label": "4-bit 16-Color (128B)", "step_x": 1, "slots": 16},
-        },
-        "exports": [("next_sjasm", "ZX Next SjASMPlus (.asm)")],
-    },
-    "bbc_micro": {
-        "name": "BBC Micro (Model B)",
-        "default_mode": "mode2",
-        "default_width": 24,
-        "default_height": 21,
-        "sizes": [(24, 21), (16, 16), (16, 24), (32, 32)],
-        "modes": {
-            "mode2": {"label": "Mode 2 (8-Color Wide)", "step_x": 2, "slots": 8},
-            "mode1": {"label": "Mode 1 (4-Color Interleaved)", "step_x": 1, "slots": 4},
-            "mode4": {"label": "Mode 4 (2-Color Hi-Res)", "step_x": 1, "slots": 2},
-        },
-        "exports": [("bbc_beebasm", "BeebASM 6502 (.asm)")],
-    },
 }
 
 
-def get_platform_palette(platform: Union[PlatformType, str]) -> List[Dict[str, Any]]:
-    """Return the hardware palette list for C64, ZX Spectrum, ZX Next, or BBC Micro."""
-    key = platform.value if isinstance(platform, PlatformType) else str(platform).lower()
-    if key == "zx_spectrum":
-        return ZX_SPECTRUM_PALETTE
-    if key == "zx_next":
-        return ZX_NEXT_PALETTE
-    if key == "bbc_micro":
-        return BBC_MICRO_PALETTE
+def get_platform_palette(platform: Union[PlatformType, str] = "c64") -> List[Dict[str, Any]]:
+    """Return the 16-color Commodore 64 VIC-II hardware palette."""
+    _ = platform
     return C64_PALETTE
 
 
 def _default_color_slots(platform: str, mode: str) -> List[int]:
-    if platform == "c64":
-        if mode == "hires":
-            return [0, 1]
-        if mode == "overlay":
-            return [0, 2, 1, 7, 11]  # bg, mc1=Red, main=White, mc2=Yellow, overlay=DkGrey
-        return [0, 2, 1, 7]  # bg, mc1=Red, main=White, mc2=Yellow
-    if platform == "zx_spectrum":
-        return [0, 15] if mode == "mono" else list(range(16))
-    if platform == "zx_next":
-        if mode == "next_4bit":
-            return [0xE3, 0xFF, 0xE0, 0xFC, 0x1C, 0x1F, 0x03, 0xE3, 0xF4, 0x92, 0x49, 0xB6, 0xDB, 0x6D, 0xF8, 0x3F]
-        return [0xE3] + [i for i in range(1, 256)]
-    if platform == "bbc_micro":
-        if mode == "mode2":
-            return list(range(8))
-        if mode == "mode1":
-            return [0, 1, 3, 7]
-        return [0, 7]
-    return [0, 1]
+    _ = platform
+    if mode == "hires":
+        return [0, 1]
+    if mode == "overlay":
+        return [0, 2, 1, 7, 11]  # bg, mc1=Red, main=White, mc2=Yellow, overlay=DkGrey
+    return [0, 2, 1, 7]  # bg, mc1=Red, main=White, mc2=Yellow
 
 
 class MultiPlatformSpriteFrame:
-    """Hardware-accurate sprite frame supporting C64, ZX Spectrum, ZX Next, and BBC Micro."""
+    """Hardware-accurate Commodore 64 VIC-II sprite frame (Multicolor, High-Res, Overlay & Meta-Sprites)."""
 
     def __init__(
         self,
@@ -724,10 +537,9 @@ class MultiPlatformSpriteFrame:
         name: str = "frame_0",
         color_slots: Optional[List[int]] = None,
         grid: Optional[List[List[int]]] = None,
-        zx_attributes: Optional[Dict[str, Dict[str, int]]] = None,
     ) -> None:
-        self.platform: str = platform.value if isinstance(platform, PlatformType) else str(platform).lower()
-        spec = PLATFORM_SPECS.get(self.platform, PLATFORM_SPECS["c64"])
+        self.platform: str = "c64"
+        spec = PLATFORM_SPECS["c64"]
         self.mode: str = (mode or spec["default_mode"]).lower()
         self.width: int = int(width if width is not None else spec["default_width"])
         self.height: int = int(height if height is not None else spec["default_height"])
@@ -737,7 +549,6 @@ class MultiPlatformSpriteFrame:
             if color_slots is not None
             else _default_color_slots(self.platform, self.mode)
         )
-        self.zx_attributes: Dict[str, Dict[str, int]] = dict(zx_attributes or {})
         if grid is not None:
             self.grid: List[List[int]] = [
                 [int(row[x]) if x < len(row) else 0 for x in range(self.width)]
@@ -748,9 +559,7 @@ class MultiPlatformSpriteFrame:
 
     @property
     def step_x(self) -> int:
-        if (self.platform == "c64" and self.mode == "multicolor") or (
-            self.platform == "bbc_micro" and self.mode == "mode2"
-        ):
+        if self.mode == "multicolor":
             return 2
         return 1
 
@@ -763,7 +572,6 @@ class MultiPlatformSpriteFrame:
             name=new_name or self.name,
             color_slots=list(self.color_slots),
             grid=[list(row) for row in self.grid],
-            zx_attributes={k: dict(v) for k, v in self.zx_attributes.items()},
         )
 
     def get_pixel(self, x: int, y: int) -> int:
@@ -966,24 +774,16 @@ class MultiPlatformSpriteFrame:
         """Resolve a pixel grid value to its '#RRGGBB' display hex (or None for transparent 0)."""
         if val <= 0:
             return None
-        pal = get_platform_palette(self.platform)
-        if self.platform == "zx_spectrum" and self.mode == "attr_8x8":
-            return pal[val % len(pal)]["hex"]
-        if self.platform == "zx_next" and self.mode == "next_8bit":
-            if val == 0xE3:
-                return None
-            return pal[val % len(pal)]["hex"]
+        pal = C64_PALETTE
         if 0 <= val < len(self.color_slots):
             cid = self.color_slots[val]
             return pal[cid % len(pal)]["hex"]
         return pal[val % len(pal)]["hex"]
 
     def bg_hex(self) -> str:
-        pal = get_platform_palette(self.platform)
+        pal = C64_PALETTE
         if self.color_slots:
             cid = self.color_slots[0]
-            if self.platform == "zx_next" and cid == 0xE3:
-                return "#0D1117"
             return pal[cid % len(pal)]["hex"]
         return "#000000"
 
@@ -996,20 +796,18 @@ class MultiPlatformSpriteFrame:
             "name": self.name,
             "color_slots": list(self.color_slots),
             "grid": [list(r) for r in self.grid],
-            "zx_attributes": {k: dict(v) for k, v in self.zx_attributes.items()},
         }
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "MultiPlatformSpriteFrame":
         return cls(
-            platform=data.get("platform", "c64"),
+            platform="c64",
             mode=data.get("mode"),
             width=data.get("width"),
             height=data.get("height"),
             name=str(data.get("name", "frame_0")),
             color_slots=data.get("color_slots"),
             grid=data.get("grid"),
-            zx_attributes=data.get("zx_attributes"),
         )
 
     # -------------------------------------------------------------------------
@@ -1067,111 +865,12 @@ class MultiPlatformSpriteFrame:
                     out.extend(ov)
         return bytes(out)
 
-    def to_zx_spectrum_bytes(self) -> Tuple[bytes, bytes, bytes]:
-        """Encode as ZX Spectrum `(bitmap_bytes, mask_bytes, attr_bytes)`."""
-        byte_cols = max(1, (self.width + 7) // 8)
-        bmp = bytearray()
-        msk = bytearray()
-        for y in range(self.height):
-            for bc in range(byte_cols):
-                b = 0
-                for bit in range(8):
-                    if self.get_pixel(bc * 8 + bit, y) > 0:
-                        b |= 1 << (7 - bit)
-                bmp.append(b)
-                msk.append((~b) & 0xFF)
-
-        cell_rows = max(1, (self.height + 7) // 8)
-        attrs = bytearray()
-        for cy in range(cell_rows):
-            for cx in range(byte_cols):
-                counts: Dict[int, int] = {}
-                for dy in range(8):
-                    for dx in range(8):
-                        v = self.get_pixel(cx * 8 + dx, cy * 8 + dy)
-                        if v > 0:
-                            counts[v] = counts.get(v, 0) + 1
-                if counts:
-                    top_col = max(counts.items(), key=lambda kv: kv[1])[0]
-                    bright = 0x40 if top_col >= 8 else 0x00
-                    ink = top_col & 0x07
-                    attrs.append(bright | ink)
-                else:
-                    attrs.append(0x07)
-        return bytes(bmp), bytes(msk), bytes(attrs)
-
-    def to_zx_next_bytes(self) -> bytes:
-        """Encode as ZX Spectrum Next 8-bit ($E3 transparent) or 4-bit nibble-packed bytes."""
-        out = bytearray()
-        if self.mode == "next_4bit":
-            for y in range(self.height):
-                for x in range(0, self.width, 2):
-                    hi = self.get_pixel(x, y) & 0x0F
-                    lo = self.get_pixel(x + 1, y) & 0x0F
-                    out.append((hi << 4) | lo)
-        else:
-            for y in range(self.height):
-                for x in range(self.width):
-                    v = self.get_pixel(x, y)
-                    out.append(0xE3 if v == 0 else (v & 0xFF))
-        return bytes(out)
-
-    def to_bbc_micro_bytes(self) -> bytes:
-        """Encode as BBC Micro interleaved Mode 2 (2px/byte), Mode 1 (4px/byte), or Mode 4 (8px/byte)."""
-        out = bytearray()
-        if self.mode == "mode2":
-            lw = self.width // 2
-            for y in range(self.height):
-                for lx in range(0, lw, 2):
-                    c0 = self.get_pixel(lx * 2, y) & 0x0F
-                    c1 = self.get_pixel((lx + 1) * 2, y) & 0x0F
-                    b = (
-                        (((c0 >> 3) & 1) << 7)
-                        | (((c1 >> 3) & 1) << 6)
-                        | (((c0 >> 2) & 1) << 5)
-                        | (((c1 >> 2) & 1) << 4)
-                        | (((c0 >> 1) & 1) << 3)
-                        | (((c1 >> 1) & 1) << 2)
-                        | ((c0 & 1) << 1)
-                        | (c1 & 1)
-                    )
-                    out.append(b)
-        elif self.mode == "mode1":
-            for y in range(self.height):
-                for x in range(0, self.width, 4):
-                    ps = [self.get_pixel(x + k, y) & 0x03 for k in range(4)]
-                    b = 0
-                    for k, pv in enumerate(ps):
-                        if pv & 2:
-                            b |= 1 << (7 - k)
-                        if pv & 1:
-                            b |= 1 << (3 - k)
-                    out.append(b)
-        else:
-            for y in range(self.height):
-                for x in range(0, self.width, 8):
-                    b = 0
-                    for k in range(8):
-                        if self.get_pixel(x + k, y) > 0:
-                            b |= 1 << (7 - k)
-                    out.append(b)
-        return bytes(out)
-
     def to_binary(self) -> bytes:
-        if self.platform == "c64":
-            return self.to_c64_bytes()
-        if self.platform == "zx_spectrum":
-            bmp, msk, attrs = self.to_zx_spectrum_bytes()
-            return bmp + msk + attrs
-        if self.platform == "zx_next":
-            return self.to_zx_next_bytes()
-        if self.platform == "bbc_micro":
-            return self.to_bbc_micro_bytes()
         return self.to_c64_bytes()
 
 
 class SpriteAnimationProject:
-    """Multi-frame, multi-platform sprite & animation project with code/binary/PNG/GIF exporters."""
+    """Multi-frame Commodore 64 sprite & animation project with code/binary/PNG/GIF exporters."""
 
     def __init__(
         self,
@@ -1282,12 +981,7 @@ class SpriteAnimationProject:
     def export_code(self, format_key: str = "auto") -> str:
         fmt = (format_key or "auto").lower()
         if fmt == "auto":
-            fmt = {
-                "c64": "c64_kickass",
-                "zx_spectrum": "zx_sjasm",
-                "zx_next": "next_sjasm",
-                "bbc_micro": "bbc_beebasm",
-            }.get(self.platform, "c64_kickass")
+            fmt = "c64_kickass"
 
         if fmt == "c64_kickass":
             return self._export_c64_kickass()
@@ -1297,12 +991,6 @@ class SpriteAnimationProject:
             return self._export_c64_python_bank()
         if fmt == "c64_runnable_prg_asm":
             return self._export_c64_runnable_prg()
-        if fmt == "zx_sjasm":
-            return self._export_zx_sjasm()
-        if fmt == "next_sjasm":
-            return self._export_next_sjasm()
-        if fmt == "bbc_beebasm":
-            return self._export_bbc_beebasm()
         return self._export_c64_kickass()
 
     def _export_c64_kickass(self) -> str:
@@ -1485,51 +1173,6 @@ class SpriteAnimationProject:
                 for row in range(0, 64, 8):
                     chunk = blk[row : row + 8]
                     lines.append("    .byte " + ", ".join(f"${b:02x}" for b in chunk))
-        return "\n".join(lines) + "\n"
-
-    def _export_zx_sjasm(self) -> str:
-        lines = [
-            f"; ZX Spectrum SjASMPlus Sprite Export: {self.name} ({self.width}x{self.height})",
-            f"; Frames: {len(self.frames)} | FPS: {self.fps}",
-        ]
-        for idx, frame in enumerate(self.frames):
-            bmp, msk, attrs = frame.to_zx_spectrum_bytes()
-            lines.append(f"{self.name}_frame_{idx}_bitmap:")
-            for i in range(0, len(bmp), 8):
-                lines.append("    DEFB " + ", ".join(f"${b:02X}" for b in bmp[i : i + 8]))
-            lines.append(f"{self.name}_frame_{idx}_mask:")
-            for i in range(0, len(msk), 8):
-                lines.append("    DEFB " + ", ".join(f"${b:02X}" for b in msk[i : i + 8]))
-            lines.append(f"{self.name}_frame_{idx}_attrs:")
-            lines.append("    DEFB " + ", ".join(f"${b:02X}" for b in attrs))
-        return "\n".join(lines) + "\n"
-
-    def _export_next_sjasm(self) -> str:
-        lines = [
-            f"; ZX Spectrum Next Sprite Export: {self.name} ({self.mode}, {self.width}x{self.height})",
-            "SPRITE_SLOT_PORT    EQU $303B",
-            "SPRITE_PATTERN_PORT EQU $5B",
-            f"    NEXTREG $15, %00000001 ; Enable sprites",
-        ]
-        for idx, frame in enumerate(self.frames):
-            raw = frame.to_zx_next_bytes()
-            lines.append(f"{self.name}_frame_{idx}:")
-            for i in range(0, len(raw), 16):
-                lines.append("    DEFB " + ", ".join(f"${b:02X}" for b in raw[i : i + 16]))
-        return "\n".join(lines) + "\n"
-
-    def _export_bbc_beebasm(self) -> str:
-        f0 = self.frames[0]
-        lines = [
-            f"\\ BBC Micro BeebASM Sprite Export: {self.name} ({self.mode}, {self.width}x{self.height})",
-            f".{self.name}_palette",
-            "    EQUB " + ", ".join(f"&{c & 7:02X}" for c in f0.color_slots[:8]),
-        ]
-        for idx, frame in enumerate(self.frames):
-            raw = frame.to_bbc_micro_bytes()
-            lines.append(f".{self.name}_frame_{idx}")
-            for i in range(0, len(raw), 8):
-                lines.append("    EQUB " + ", ".join(f"&{b:02X}" for b in raw[i : i + 8]))
         return "\n".join(lines) + "\n"
 
 

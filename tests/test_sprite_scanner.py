@@ -5,9 +5,12 @@ from __future__ import annotations
 import tkinter as tk
 from pathlib import Path
 
+import pytest
+
 from c64u_bridge.sprite import MultiPlatformSpriteFrame, SpriteAnimationProject
 from c64u_bridge.sprite_scanner import (
     reinsert_sprite_group,
+    reinsert_sprite_group_detailed,
     scan_asm_sprites,
     scan_c_sprites,
     scan_game_sprites,
@@ -236,6 +239,12 @@ def test_scan_and_reinsert_decompiled_dodgeball_88_asm():
     assert all_addrs[-1] == 0x3B80
     assert all(0x3000 <= a <= 0x3B80 for a in all_addrs)
 
+    # Mirror-aware grouping preserves the full 11-frame right & 11-frame left character cycles + 6 action frames
+    assert [g.frame_count for g in groups[:3]] == [11, 11, 6]
+    assert groups[0].name == "Sprites $3000-$3280"
+    assert groups[1].name == "Sprites $32C0-$3540"
+    assert groups[2].name == "Sprites $3580-$36C0"
+
     # Authentic VIC-II multicolor hints extracted from multi-space decompiled setup code
     g0 = groups[0]
     assert g0.mode == "multicolor"
@@ -311,5 +320,247 @@ def test_studio_find_sprites_in_decompiled_dodgeball_editor():
     assert len(new_buf) == len(orig_text)
     rescan = scan_asm_sprites(new_buf)
     assert rescan[0].frames[0].get_pixel(0, 0) == 3
+
+    studio.close()
+
+
+def test_anchored_relocation_and_deletion_guard_after_editor_edits():
+    """Editing lines above a sprite table must auto-relocate re-insertion cleanly; deleted tables must refuse safely."""
+    src = _make_demo_asm_with_animation()
+    groups = scan_asm_sprites(src)
+    assert len(groups) == 1
+    grp = groups[0]
+
+    # User adds 15 new lines of code ABOVE the sprite definitions after scanning!
+    extra_header = "".join(f"// User added gameplay routine line {i}\n" for i in range(15))
+    shifted_src = extra_header + src
+
+    edited = [f.clone() for f in grp.frames]
+    edited[0].set_pixel(6, 3, 3)
+
+    res = reinsert_sprite_group_detailed(shifted_src, grp, edited)
+    assert res.relocated is True
+    assert res.bytes_changed >= 1
+    assert res.updated_text.startswith(extra_header)
+    assert "irq_handler:" in res.updated_text
+
+    rescan = scan_asm_sprites(res.updated_text)
+    assert rescan[0].frames[0].get_pixel(6, 3) == 3
+
+    # If the user deletes the sprite table completely, re-insertion must refuse instead of corrupting code
+    deleted_src = "BasicUpstart2(start)\nstart:\n    rts\n"
+    with pytest.raises(ValueError, match="Could not safely locate"):
+        reinsert_sprite_group_detailed(deleted_src, grp, edited)
+
+
+def test_labeled_frames_preserves_inter_frame_comments_and_align_64():
+    """Surgical per-frame replacement must keep inter-frame comments, `.align 64`, and label numbering intact."""
+    f0 = MultiPlatformSpriteFrame(platform="c64", mode="hires", width=24, height=21, name="walk_0")
+    f0.set_pixel(0, 0, 1)
+    f1 = MultiPlatformSpriteFrame(platform="c64", mode="hires", width=24, height=21, name="walk_1")
+    f1.set_pixel(2, 0, 1)
+    b0 = "\n".join(
+        "    .byte " + ",".join(f"${v:02X}" for v in f0.to_c64_bytes()[i : i + 16])
+        for i in range(0, 64, 16)
+    )
+    b1 = "\n".join(
+        "    .byte " + ",".join(f"${v:02X}" for v in f1.to_c64_bytes()[i : i + 16])
+        for i in range(0, 64, 16)
+    )
+    src = (
+        "* = $2000\n"
+        ".align 64\n"
+        "walk_0:  // Idle stance\n"
+        f"{b0}\n\n"
+        "// Frame 1: mid-stride pose\n"
+        ".align 64\n"
+        "walk_1:\n"
+        f"{b1}\n"
+        "after_sprites:\n"
+        "    rts\n"
+    )
+    groups = scan_asm_sprites(src)
+    assert len(groups) == 1
+    grp = groups[0]
+    assert grp.frame_count == 2
+
+    # Edit frame 0 and append a 3rd frame
+    edited = [f.clone() for f in grp.frames]
+    edited[0].set_pixel(4, 0, 1)
+    f2 = edited[1].clone("walk_2")
+    f2.set_pixel(6, 0, 1)
+    edited.append(f2)
+
+    res = reinsert_sprite_group_detailed(src, grp, edited)
+    assert "walk_0:  // Idle stance" in res.updated_text
+    assert "// Frame 1: mid-stride pose" in res.updated_text
+    assert "walk_2:" in res.updated_text
+    assert res.updated_text.count(".align 64") == 3
+    assert "after_sprites:" in res.updated_text
+
+    rescan = scan_asm_sprites(res.updated_text)
+    assert rescan[0].frame_count == 3
+    assert rescan[0].frames[0].get_pixel(4, 0) == 1
+    assert rescan[0].frames[2].get_pixel(6, 0) == 1
+
+
+def test_c_array_preserves_1d_vs_2d_and_updates_dimensions():
+    """1D flat C sprite arrays stay 1D (and resize `[64]` -> `[128]`); 2D arrays stay nested (and resize `[2][64]` -> `[3][64]`)."""
+    flat_bytes = ", ".join(["0x00"] * 64)
+    c_1d = f"const unsigned char ship_spr[64] = {{\n    {flat_bytes}\n}};\n"
+    g1 = scan_c_sprites(c_1d)[0]
+    assert g1.frame_spans[0].c_is_2d is False
+    fr0 = g1.frames[0].clone()
+    fr1 = g1.frames[0].clone()
+    fr1.set_pixel(0, 0, 1)
+    res1 = reinsert_sprite_group_detailed(c_1d, g1, [fr0, fr1])
+    assert "ship_spr[128]" in res1.updated_text
+    # Ensure flat 1D initializer has no illegal nested `{` inside `{ ... }`
+    inner = res1.updated_text.split("{", 1)[1].rsplit("}", 1)[0]
+    assert "{" not in inner
+    assert scan_c_sprites(res1.updated_text)[0].frame_count == 2
+
+    c_2d = (
+        f"const uint8_t walk_spr[2][64] = {{\n"
+        f"    {{ {flat_bytes} }},\n"
+        f"    {{ {flat_bytes} }}\n"
+        f"}};\n"
+    )
+    g2 = scan_c_sprites(c_2d)[0]
+    assert g2.frame_spans[0].c_is_2d is True
+    frames3 = [g2.frames[0].clone(), g2.frames[1].clone(), g2.frames[0].clone()]
+    frames3[2].set_pixel(1, 0, 1)
+    res2 = reinsert_sprite_group_detailed(c_2d, g2, frames3)
+    assert "walk_spr[3][64]" in res2.updated_text
+    assert scan_c_sprites(res2.updated_text)[0].frame_count == 3
+
+
+def test_ironfront_faction_color_ff_preserved_and_bank_renumbering():
+    """Ironfront `sprites.asm` must preserve `$FF` faction sentinels, CRLF endings, and renumber on frame add."""
+    repo_root = Path(__file__).resolve().parents[1]
+    iron_asm = repo_root / "game_dev" / "ironfront" / "sprites" / "sprites.asm"
+    if not iron_asm.is_file():
+        pytest.skip("ironfront sprites.asm not present")
+
+    raw_text = iron_asm.read_bytes().decode("utf-8")
+    groups = scan_asm_sprites(raw_text, source_kind="file", file_path=iron_asm)
+    assert len(groups) == 10
+    tank = next(g for g in groups if g.name == "TANK")
+    assert tank.frame_spans[0].raw_color_byte == 0xFF
+
+    # 1. No-op re-insert must be 100% byte-for-byte identical (including CRLF & $FF!)
+    res_noop = reinsert_sprite_group_detailed(raw_text, tank, [f.clone() for f in tank.frames])
+    assert res_noop.bytes_changed == 0
+    assert res_noop.updated_text == raw_text
+
+    # 2. Adding a frame updates SPR_COUNT, header count, `.const SPR_BUGGY`, and renumbers `//  16  BUGGY` -> `//  17`
+    expanded = [f.clone() for f in tank.frames] + [tank.frames[-1].clone("TANK EXTRA")]
+    res_add = reinsert_sprite_group_detailed(raw_text, tank, expanded)
+    assert ".const SPR_COUNT = 131" in res_add.updated_text
+    assert "// 131 sprites x 64 bytes = 8384 bytes" in res_add.updated_text
+    assert ".const SPR_BUGGY = 17  // 16 frames" in res_add.updated_text
+    assert ".byte $FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF" in res_add.updated_text
+    assert "//  17  BUGGY" in res_add.updated_text
+
+
+def test_python_art_blocks_and_legend_char_preservation():
+    """Python `sprite_tool.py` `art(...)` dicts preserve custom `t`/`s` legend chars and expand `top=` cleanly."""
+    repo_root = Path(__file__).resolve().parents[1]
+    iron_py = repo_root / "game_dev" / "ironfront" / "sprites" / "ironfront_sprites.py"
+    if not iron_py.is_file():
+        pytest.skip("ironfront_sprites.py not present")
+
+    raw_py = iron_py.read_bytes().decode("utf-8")
+    groups = scan_python_sprites(raw_py, source_kind="file", file_path=iron_py)
+    names = [g.name for g in groups]
+    assert "LIGHT_TANK" in names
+    assert "HARVESTER" in names
+
+    tank = next(g for g in groups if g.name == "LIGHT_TANK")
+    assert tank.format_kind == "py_ascii_art"
+    assert tank.frame_count == 3
+
+    # Exact byte-for-byte no-op preserves every `t` track character and closing style
+    res_noop = reinsert_sprite_group_detailed(raw_py, tank, [f.clone() for f in tank.frames])
+    assert res_noop.updated_text == raw_py
+
+    # Painting above `top` automatically adjusts `top=` so no pixel is clipped
+    edited = [f.clone() for f in tank.frames]
+    edited[0].set_pixel(0, 0, 2)  # row 0 (above original top)
+    res_edit = reinsert_sprite_group_detailed(raw_py, tank, edited)
+    rescan = scan_python_sprites(res_edit.updated_text, source_kind="file", file_path=iron_py)
+    tank2 = next(g for g in rescan if g.name == "LIGHT_TANK")
+    assert tank2.frames[0].get_pixel(0, 0) == 2
+    assert "t" in res_edit.updated_text  # Untouched track legend chars preserved
+
+
+def test_origin_block_and_sid_music_table_exclusion():
+    """Unlabeled `* = $2000 "Sprites"` blocks extract all frames cleanly; SID sequencer tables are ignored."""
+    repo_root = Path(__file__).resolve().parents[1]
+    sid_demo = repo_root / "examples" / "SID demo.asm"
+    if sid_demo.is_file():
+        raw_demo = sid_demo.read_bytes().decode("utf-8")
+        groups = scan_asm_sprites(raw_demo, source_kind="file", file_path=sid_demo)
+        assert len(groups) == 1
+        assert groups[0].format_kind == "asm_origin_block"
+        assert groups[0].frame_count == 4
+        # Byte-identical no-op preserves `// Frame 0 ($80)`..`// Frame 3 ($83)` and `.byte $00` pads!
+        res = reinsert_sprite_group_detailed(raw_demo, groups[0], [f.clone() for f in groups[0].frames])
+        assert res.updated_text == raw_demo
+
+    sid_radio = repo_root / "examples" / "SID_Radio_Star.asm"
+    if sid_radio.is_file():
+        raw_radio = sid_radio.read_bytes().decode("utf-8", errors="ignore")
+        assert scan_asm_sprites(raw_radio, source_kind="file", file_path=sid_radio) == []
+
+
+def test_studio_reinsert_safe_after_tab_switch(tmp_path):
+    """Switching editor tabs before clicking Re-Insert must update the original tab, never the newly active tab."""
+    from c64u_bridge.c64_studio import C64StudioApp
+
+    root = getattr(tk, "_default_root", None)
+    if root is None:
+        root = tk.Tk()
+    root.withdraw()
+
+    app = C64StudioApp(root=root, skip_boot=True, start_maximized=False)
+    root.update_idletasks()
+
+    game_asm = tmp_path / "hero_game.asm"
+    other_py = tmp_path / "helper.py"
+    game_src = _make_demo_asm_with_animation()
+    other_src = "print('do not touch this file')\n"
+    game_asm.write_text(game_src, encoding="utf-8")
+    other_py.write_text(other_src, encoding="utf-8")
+
+    # Open Tab 1 (hero_game.asm) and scan sprites from its live editor buffer
+    app.load_project_file(game_asm)
+    root.update_idletasks()
+    app.action_find_game_sprites()
+    root.update_idletasks()
+
+    studio = app._sprite_studio_window
+    assert studio is not None
+    assert len(studio.discovered_groups) == 1
+    studio.load_discovered_group(studio.discovered_groups[0])
+    studio.project.frames[0].set_pixel(4, 2, 3)
+
+    # Now switch Studio to a SECOND tab (helper.py) before clicking Re-Insert!
+    app.load_project_file(other_py)
+    root.update_idletasks()
+    assert app.loaded_file.resolve() == other_py.resolve()
+
+    ok, msg = studio.action_reinsert_into_code()
+    root.update_idletasks()
+    assert ok, msg
+    # Active tab (helper.py) must remain 100% untouched!
+    assert app.py_text.get("1.0", "end-1c") == other_src
+
+    # Original tab (hero_game.asm) received the exact sprite edit!
+    hero_tab = app._find_open_tab_for_path(game_asm)
+    assert hero_tab is not None
+    assert hero_tab.needs_disk_save is True
+    rescan = scan_asm_sprites(hero_tab.asm_content)
+    assert rescan[0].frames[0].get_pixel(4, 2) == 3
 
     studio.close()

@@ -82,7 +82,7 @@ def tween_keyframes(
     Uses a hybrid of:
     - Per-color sorted pixel-cloud optimal transport (preserves pixel counts & color identity)
     - Scanline span interpolation (prevents Swiss-cheese gaps inside solid regions)
-    Strictly respects hardware `step_x` (2 for C64 Multicolor / BBC Mode 2, 1 otherwise).
+    Strictly respects hardware `step_x` (2 for C64 Multicolor, 1 otherwise).
     """
     num_inbetweens = max(1, min(16, int(num_inbetweens)))
     w, h = frame_a.width, frame_a.height
@@ -303,7 +303,7 @@ def _gen_hover_bob(
                 ny = y + dy
                 # Subtle rotor/thruster/tread shimmer on top/bottom rows or secondary color slots
                 nv = v
-                if base.mode in ("multicolor", "overlay", "mode1", "mode2") and v in (1, 3):
+                if base.mode in ("multicolor", "overlay") and v in (1, 3):
                     if ((x // step_x) + y + f_idx) % 3 == 0 and (y <= min_y + 2 or y >= max_y - 2):
                         nv = 3 if v == 1 else 1
                 if 0 <= ny < h:
@@ -428,7 +428,7 @@ def _gen_explode_dissolve(
                 if 0 <= tx < lw and 0 <= ty < h:
                     # Cycle color slots toward fire/sparks on later frames if multiple slots exist
                     nv = v
-                    if base.mode in ("multicolor", "overlay", "mode1", "mode2") and t > 0.45:
+                    if base.mode in ("multicolor", "overlay") and t > 0.45:
                         nv = 1 if (tx + ty + f_idx) % 2 == 0 else 3
                     frame.set_pixel(tx * step_x, ty, nv)
         frames.append(frame)
