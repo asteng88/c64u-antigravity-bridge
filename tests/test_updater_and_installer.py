@@ -403,3 +403,110 @@ def test_installer_uses_bundled_modernttk_or_github_fallback(
     cmds_legacy = _run_case(include_vendor=False)
     assert any(installer.MODERNTTK_GITHUB_ZIP_URL in c for c in cmds_legacy)
     assert not any("modernttk>=0.2.0" in " ".join(c) for c in cmds_legacy)
+
+
+def test_installer_existing_directory_and_overwrite_prompts(tmp_path: Path) -> None:
+    target = tmp_path / "existing_app"
+    target.mkdir()
+    (target / "keep_or_replace.txt").write_text("OLD", encoding="utf-8")
+    (target / "sub").mkdir()
+    (target / "sub" / "nested.txt").write_text("OLD_NESTED", encoding="utf-8")
+
+    # Build zip with overlapping + new files
+    zpath = tmp_path / "pkg.zip"
+    with zipfile.ZipFile(zpath, "w") as zf:
+        zf.writestr("C64U-Studio/keep_or_replace.txt", "NEW")
+        zf.writestr("C64U-Studio/sub/nested.txt", "NEW_NESTED")
+        zf.writestr("C64U-Studio/brand_new.txt", "ADDED")
+
+    # 1. Ask per file: skip first, overwrite second
+    asked: list[str] = []
+    answers = iter(["skip", "overwrite"])
+    ctx1 = installer.InstallContext(
+        overwrite_mode="ask",
+        ask_overwrite_file=lambda p, _is_dir, _r: (asked.append(p.name) or next(answers)),
+    )
+    installer.extract_archive_flattened(zpath, target, ctx=ctx1)
+    assert asked == ["keep_or_replace.txt", "nested.txt"]
+    assert (target / "keep_or_replace.txt").read_text(encoding="utf-8") == "OLD"
+    assert (target / "sub" / "nested.txt").read_text(encoding="utf-8") == "NEW_NESTED"
+    assert (target / "brand_new.txt").read_text(encoding="utf-8") == "ADDED"
+
+    # 2. prepare_install_directory asks upfront on non-empty dir; "overwrite_all" overwrites without re-asking
+    dir_asked: list[Path] = []
+    file_asked: list[Path] = []
+    ctx2 = installer.InstallContext(
+        overwrite_mode="ask",
+        ask_existing_dir=lambda d: (dir_asked.append(d) or "overwrite_all"),
+        ask_overwrite_file=lambda p, _d, _r: (file_asked.append(p) or "overwrite"),
+    )
+    installer.prepare_install_directory(target, ctx2)
+    installer.extract_archive_flattened(zpath, target, ctx=ctx2)
+    assert dir_asked == [target]
+    assert file_asked == []
+    assert (target / "keep_or_replace.txt").read_text(encoding="utf-8") == "NEW"
+
+    # 3. Cancel raises InstallCancelled cleanly
+    ctx_cancel = installer.InstallContext(
+        overwrite_mode="ask",
+        ask_existing_dir=lambda _d: "cancel",
+    )
+    with pytest.raises(installer.InstallCancelled):
+        installer.prepare_install_directory(target, ctx_cancel)
+
+    # 4. File vs directory collisions handled without FileExistsError / IsADirectoryError
+    coll = tmp_path / "collisions"
+    coll.mkdir()
+    (coll / "dir_was_file").write_text("BLOCKER", encoding="utf-8")
+    (coll / "file_was_dir").mkdir()
+    (coll / "file_was_dir" / "inner.txt").write_text("X", encoding="utf-8")
+    ctx_coll = installer.InstallContext(overwrite_mode="overwrite_all")
+    assert installer.ensure_directory(coll / "dir_was_file" / "child", ctx_coll) is True
+    assert (coll / "dir_was_file" / "child").is_dir()
+    assert installer.safe_write_bytes(coll / "file_was_dir", b"NOW_A_FILE", ctx=ctx_coll) is True
+    assert (coll / "file_was_dir").read_bytes() == b"NOW_A_FILE"
+
+    # 5. Tarball whose top-level directory entry has no trailing slash and matches executable name
+    tpath = tmp_path / "linux_bundle.tar.gz"
+    with tarfile.open(tpath, "w:gz") as tf:
+        top_dir_info = tarfile.TarInfo(name="C64U-Studio")
+        top_dir_info.type = tarfile.DIRTYPE
+        tf.addfile(top_dir_info)
+        exe_data = b"ELF_BINARY"
+        exe_info = tarfile.TarInfo(name="C64U-Studio/C64U-Studio")
+        exe_info.size = len(exe_data)
+        exe_info.mode = 0o755
+        tf.addfile(exe_info, io.BytesIO(exe_data))
+    tar_out = tmp_path / "tar_flat"
+    tar_asked: list[Path] = []
+    ctx_tar = installer.InstallContext(
+        overwrite_mode="ask",
+        ask_overwrite_file=lambda p, _d, _r: (tar_asked.append(p) or "cancel"),
+    )
+    installer.extract_archive_flattened(tpath, tar_out, ctx=ctx_tar)
+    assert tar_asked == []
+    assert (tar_out / "C64U-Studio").is_file()
+    assert (tar_out / "C64U-Studio").read_bytes() == b"ELF_BINARY"
+
+
+def test_installer_gui_initializes_and_warns_on_existing_dir(tmp_path: Path) -> None:
+    if not installer.can_launch_gui():
+        pytest.skip("GUI display unavailable")
+
+    plat = installer.PlatformInfo(os_name="linux", arch="x64", distro_id="fedora", pkg_manager="dnf")
+    new_dir = tmp_path / "fresh_install"
+    gui = installer.InstallerGUI(plat, new_dir)
+    try:
+        gui.root.withdraw()
+        gui.root.update_idletasks()
+        assert "new folder" in gui.var_dir_hint.get().lower()
+
+        existing = tmp_path / "already_here"
+        existing.mkdir()
+        (existing / "VERSION").write_text("0.2.3\n", encoding="utf-8")
+        gui.var_dir.set(str(existing))
+        gui.root.update_idletasks()
+        hint = gui.var_dir_hint.get().lower()
+        assert "already exists" in hint and "asked" in hint
+    finally:
+        gui.root.destroy()

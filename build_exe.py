@@ -192,7 +192,7 @@ def build_setup(py_exe: str, app_dist_dir: Path) -> None:
 
 
 def build_installer(py_exe: str, dist_root: Path) -> None:
-    """Compile the zero-dependency standalone C64U-Studio-Installer single-file binary."""
+    """Compile the zero-dependency standalone C64U-Studio-Installer single-file GUI+CLI binary."""
     WORK_ROOT.mkdir(parents=True, exist_ok=True)
     dist_root.mkdir(parents=True, exist_ok=True)
     cmd = [
@@ -211,6 +211,14 @@ def build_installer(py_exe: str, dist_root: Path) -> None:
         str(WORK_ROOT / "installer_work"),
         "--specpath",
         str(WORK_ROOT),
+        "--hidden-import",
+        "tkinter",
+        "--hidden-import",
+        "tkinter.ttk",
+        "--hidden-import",
+        "tkinter.filedialog",
+        "--hidden-import",
+        "tkinter.messagebox",
     ]
     if IS_WIN and SETUP_ICO.is_file():
         cmd.extend(["--icon", str(SETUP_ICO)])
