@@ -390,6 +390,11 @@ def test_popups_follow_selected_style_while_splash_stays_retro(modern_root, isol
         assert m_set is not None and m_set.dlg is not None
         assert int(m_set.dlg.cget("highlightthickness")) == expected_border
         assert isinstance(m_set.apply_btn, btn_cls)
+        m_set.dlg.update_idletasks()
+        assert 360 <= m_set.dlg.winfo_reqheight() <= 600
+        pref_w, pref_h = getattr(m_set.dlg, "_preferred_size", (0, 0))
+        assert 600 <= pref_w <= 960
+        assert 380 <= pref_h <= 620
         m_set.dlg.destroy()
 
         # PromptInputModal (New Game Project)
@@ -408,6 +413,17 @@ def test_popups_follow_selected_style_while_splash_stays_retro(modern_root, isol
         app.action_show_help()
         assert int(app._last_help_dlg.cget("highlightthickness")) == expected_border
         app._last_help_dlg.destroy()
+
+        # UserManualWindow (Help -> User Manual)
+        assert "btn-user-manual" in app.menu_columns["help"]
+        d_man = app.action_show_user_manual()
+        man_win = app._user_manual_win
+        assert man_win is not None and d_man is not None
+        assert int(d_man.cget("highlightthickness")) == expected_border
+        assert isinstance(man_win.close_btn, btn_cls)
+        assert man_win.toc_list is not None and man_win.toc_list.size() >= 14
+        assert man_win.loaded_image_count == 12
+        d_man.destroy()
 
     # --- 2. Verify every popup in Modern Mode ---
     _verify_all_popups(expect_modern=True)

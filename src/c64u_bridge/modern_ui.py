@@ -999,6 +999,7 @@ MENU_ITEM_ICONS: Dict[str, str] = {
     "btn-gd-check-1mhz": "check",
     "btn-gd-sim": "music",
     "btn-presets": "sparkles",
+    "btn-user-manual": "book_text",
     "btn-help": "info",
     "btn-settings": "settings",
     "btn-agy-setup": "settings",
@@ -1784,9 +1785,8 @@ class StudioSettingsModal:
         self.dlg = dlg
         if hasattr(parent, "_apply_application_icon"):
             parent._apply_application_icon(dlg)
-        dlg.geometry("720x740")
-        dlg.minsize(640, 660)
         dlg.transient(parent.root)
+        card_hw_ref: Any = None
 
         cur_host = str(getattr(getattr(parent, "client", None), "host", None) or "c64u.local")
         cur_port = str(getattr(getattr(parent, "client", None), "port", 80) or 80)
@@ -1837,7 +1837,13 @@ class StudioSettingsModal:
                         msg += f" — {fw.warning_message}"
                 except Exception as exc:
                     ok = False
-                    msg = f"✗ Unreachable at http://{host_val}:{port_val}: {exc}"
+                    err_txt = str(exc).strip()
+                    dup_prefix = f"Failed to connect to C64U at http://{host_val}:{port_val}"
+                    if err_txt.startswith(dup_prefix):
+                        err_txt = err_txt[len(dup_prefix):].lstrip(": ").strip()
+                    if len(err_txt) > 96:
+                        err_txt = err_txt[:93].rstrip() + "..."
+                    msg = f"✗ Unreachable ({host_val}:{port_val})" + (f": {err_txt}" if err_txt else "")
 
                 def _finish() -> None:
                     if not dlg.winfo_exists():
@@ -1855,6 +1861,13 @@ class StudioSettingsModal:
                                     text=msg,
                                     fg=pal.success if ok else pal.danger,
                                 )
+                                if card_hw_ref is not None and hasattr(card_hw_ref, "_sync_card_height"):
+                                    dlg.update_idletasks()
+                                    card_hw_ref._sync_card_height()
+                                    dlg.update_idletasks()
+                                    if dlg.winfo_reqheight() + 8 > dlg.winfo_height():
+                                        new_h = min(dlg.winfo_reqheight() + 8, max(480, dlg.winfo_screenheight() - 90))
+                                        dlg.geometry(f"{max(dlg.winfo_width(), 660)}x{new_h}")
                             else:
                                 self.c64u_test_status_lbl.configure(
                                     text=msg,
@@ -1877,17 +1890,17 @@ class StudioSettingsModal:
             dlg.title("C64U Studio Settings — Hardware, Interface & Workspace")
             p = mtk.ThemeManager.instance().palette
             dlg.configure(bg=p.bg, highlightthickness=0)
-            root_frame = mtk.Frame(dlg, surface_role="bg", padx=20, pady=16)
+            root_frame = mtk.Frame(dlg, surface_role="bg", padx=16, pady=12)
             root_frame.pack(fill=tk.BOTH, expand=True)
 
             hdr = mtk.Frame(root_frame, surface_role="bg")
-            hdr.pack(fill=tk.X, pady=(0, 10))
+            hdr.pack(fill=tk.X, pady=(0, 8))
             mtk.Label(
                 hdr,
                 text="Studio Settings",
                 surface_role="bg",
                 bold=True,
-                font_size_delta=4,
+                font_size_delta=3,
             ).pack(side=tk.LEFT)
             self._mode_badge = StudioBadge(
                 hdr,
@@ -1900,13 +1913,13 @@ class StudioSettingsModal:
             card_hw = mtk.Card(
                 root_frame,
                 title="C64 Ultimate Hardware Connection",
-                subtitle="Configure your C64U IP address/hostname, HTTP port, and optional network password.",
-                padding=12,
+                padding=10,
             )
-            card_hw.pack(fill=tk.X, pady=(0, 10))
+            card_hw_ref = card_hw
+            card_hw.pack(fill=tk.X, pady=(0, 8))
 
             row_host = mtk.Frame(card_hw.body, surface_role="surface")
-            row_host.pack(fill=tk.X, pady=(0, 8))
+            row_host.pack(fill=tk.X, pady=(0, 6))
             mtk.Label(row_host, text="IP Address / Host", surface_role="surface", bold=True).pack(
                 side=tk.LEFT, padx=(0, 10)
             )
@@ -1914,8 +1927,8 @@ class StudioSettingsModal:
                 row_host,
                 textvariable=self.c64u_port_var,
                 placeholder="80",
-                width=74,
-                height=34,
+                width=70,
+                height=30,
             )
             self.c64u_port_entry.pack(side=tk.RIGHT)
             mtk.Label(row_host, text="Port", surface_role="surface", muted=True).pack(
@@ -1925,13 +1938,13 @@ class StudioSettingsModal:
                 row_host,
                 textvariable=self.c64u_host_var,
                 placeholder="192.168.1.64 or c64u.local",
-                width=280,
-                height=34,
+                width=270,
+                height=30,
             )
             self.c64u_host_entry.pack(side=tk.RIGHT)
 
             row_pw = mtk.Frame(card_hw.body, surface_role="surface")
-            row_pw.pack(fill=tk.X, pady=(0, 8))
+            row_pw.pack(fill=tk.X, pady=(0, 6))
             mtk.Label(row_pw, text="Network Password", surface_role="surface", bold=True).pack(
                 side=tk.LEFT, padx=(0, 10)
             )
@@ -1940,7 +1953,7 @@ class StudioSettingsModal:
                 text="Test Connection",
                 icon="refresh",
                 bootstyle="info-subtle-pill",
-                height=34,
+                height=30,
                 padx=12,
                 command=_run_c64u_test,
             )
@@ -1949,8 +1962,8 @@ class StudioSettingsModal:
                 row_pw,
                 textvariable=self.c64u_password_var,
                 placeholder="Optional (leave blank if none)",
-                width=240,
-                height=34,
+                width=230,
+                height=30,
             )
             self.c64u_password_entry.pack(side=tk.RIGHT)
 
@@ -1960,6 +1973,8 @@ class StudioSettingsModal:
                 surface_role="surface",
                 muted=True,
                 anchor="w",
+                justify="left",
+                wraplength=600,
             )
             self.c64u_test_status_lbl.pack(fill=tk.X)
 
@@ -1967,13 +1982,12 @@ class StudioSettingsModal:
             card_ui = mtk.Card(
                 root_frame,
                 title="Appearance & UI Mode",
-                subtitle="Switch between the ModernTtk workspace (default) and classic Retro C64 mode.",
-                padding=12,
+                padding=10,
             )
-            card_ui.pack(fill=tk.X, pady=(0, 10))
+            card_ui.pack(fill=tk.X, pady=(0, 8))
 
             row_mode = mtk.Frame(card_ui.body, surface_role="surface")
-            row_mode.pack(fill=tk.X, pady=(0, 8))
+            row_mode.pack(fill=tk.X, pady=(0, 6))
             mtk.Label(row_mode, text="Interface Mode", surface_role="surface", bold=True).pack(side=tk.LEFT)
 
             initial_mode_lbl = "Modern" if parent.ui_mode == UI_MODE_MODERN else "Retro"
@@ -1992,13 +2006,13 @@ class StudioSettingsModal:
                 default=initial_mode_lbl,
                 pill=True,
                 bootstyle="primary",
-                height=32,
+                height=30,
                 command=_on_mode_pick,
             )
             self.mode_switcher.pack(side=tk.RIGHT)
 
             row_theme = mtk.Frame(card_ui.body, surface_role="surface")
-            row_theme.pack(fill=tk.X, pady=(0, 8))
+            row_theme.pack(fill=tk.X, pady=(0, 6))
             mtk.Label(row_theme, text="Modern Theme Palette", surface_role="surface").pack(side=tk.LEFT)
             self._theme_var = tk.StringVar(master=dlg, value=parent.modern_theme)
 
@@ -2011,7 +2025,7 @@ class StudioSettingsModal:
                 values=list(MODERN_THEMES),
                 textvariable=self._theme_var,
                 width=200,
-                height=32,
+                height=30,
                 command=_on_theme_pick,
             )
             self.theme_combo.pack(side=tk.RIGHT)
@@ -2056,13 +2070,12 @@ class StudioSettingsModal:
             card_ai = mtk.Card(
                 root_frame,
                 title="AI & Editor Preferences",
-                subtitle="Configure default execution mode and live workspace syncing for AGY / Claude.",
-                padding=12,
+                padding=10,
             )
-            card_ai.pack(fill=tk.X, pady=(0, 12))
+            card_ai.pack(fill=tk.X, pady=(0, 8))
 
             row_agy = mtk.Frame(card_ai.body, surface_role="surface")
-            row_agy.pack(fill=tk.X, pady=(0, 8))
+            row_agy.pack(fill=tk.X, pady=(0, 6))
             mtk.Label(row_agy, text="Default AI Edit Mode", surface_role="surface", bold=True).pack(side=tk.LEFT)
             cur_exec = parent.agy_mode_var.get().strip() if hasattr(parent, "agy_mode_var") else "auto"
             if cur_exec not in ("auto", "accept-edits", "plan"):
@@ -2078,7 +2091,7 @@ class StudioSettingsModal:
                 default=cur_exec,
                 pill=True,
                 bootstyle="info",
-                height=32,
+                height=30,
                 command=_on_agy_mode_pick,
             )
             self.agy_mode_switcher.pack(side=tk.RIGHT)
@@ -2091,7 +2104,7 @@ class StudioSettingsModal:
                 variable=parent.agy_auto_apply_var,
                 bootstyle="success",
             )
-            self.chk_auto_apply.pack(side=tk.LEFT, padx=(0, 18))
+            self.chk_auto_apply.pack(side=tk.LEFT, padx=(0, 16))
 
             self.chk_live_sync = StudioCheckbox(
                 row_chks,
@@ -2099,7 +2112,7 @@ class StudioSettingsModal:
                 variable=parent.agy_watch_cli_var,
                 bootstyle="primary",
             )
-            self.chk_live_sync.pack(side=tk.LEFT, padx=(0, 18))
+            self.chk_live_sync.pack(side=tk.LEFT, padx=(0, 16))
 
             self.chk_editor_ctx = StudioCheckbox(
                 row_chks,
@@ -2109,9 +2122,9 @@ class StudioSettingsModal:
             )
             self.chk_editor_ctx.pack(side=tk.LEFT)
 
-            # Footer Pill Buttons
+            # Footer Pill Buttons (packed directly below Card 3 so there is no dead void)
             footer = mtk.Frame(root_frame, surface_role="bg")
-            footer.pack(fill=tk.X, side=tk.BOTTOM, pady=(4, 0))
+            footer.pack(fill=tk.X, pady=(4, 0))
 
             def _apply_and_close() -> None:
                 chosen_host, chosen_port, chosen_pw = _parse_c64u_inputs()
@@ -2132,7 +2145,7 @@ class StudioSettingsModal:
                 text="Apply & Save",
                 icon="check",
                 bootstyle="primary-pill",
-                height=36,
+                height=34,
                 command=_apply_and_close,
             )
             self.apply_btn.pack(side=tk.RIGHT, padx=(8, 0))
@@ -2141,10 +2154,24 @@ class StudioSettingsModal:
                 footer,
                 text="Cancel",
                 bootstyle="secondary-outline-pill",
-                height=36,
+                height=34,
                 command=dlg.destroy,
             )
             self.close_btn.pack(side=tk.RIGHT)
+
+            # Tighten card header spacing and sync exact canvas heights before auto-sizing
+            dlg.update_idletasks()
+            for card_widget in (card_hw, card_ui, card_ai):
+                hdr_f = getattr(card_widget, "_header_frame", None)
+                if hdr_f is not None:
+                    try:
+                        hdr_f.pack_configure(pady=(0, 6))
+                    except tk.TclError:
+                        pass
+            dlg.update_idletasks()
+            for card_widget in (card_hw, card_ui, card_ai):
+                if hasattr(card_widget, "_sync_card_height"):
+                    card_widget._sync_card_height()
         else:
             # Authentic Retro C64 Mode Settings Dialog
             retro_t = getattr(parent, "_retro_theme_dict", None)
@@ -2311,6 +2338,8 @@ class StudioSettingsModal:
                 bg=str(t["editor_bg"]),
                 fg=str(t["cyan"]),
                 anchor="w",
+                justify="left",
+                wraplength=590,
                 padx=8,
                 pady=4,
             )
@@ -2549,7 +2578,7 @@ class StudioSettingsModal:
             self.chk_editor_ctx.pack(side=tk.LEFT)
 
             footer = tk.Frame(dlg, bg=str(t["paper"]))
-            footer.pack(fill=tk.X, side=tk.BOTTOM, padx=14, pady=(4, 14))
+            footer.pack(fill=tk.X, padx=14, pady=(2, 10))
 
             def _apply_and_close_retro() -> None:
                 chosen_host, chosen_port, chosen_pw = _parse_c64u_inputs()
@@ -2593,5 +2622,13 @@ class StudioSettingsModal:
             )
             self.close_btn.pack(side=tk.RIGHT)
 
+        dlg.update_idletasks()
+        scr_w = max(640, dlg.winfo_screenwidth())
+        scr_h = max(480, dlg.winfo_screenheight())
+        fit_w = min(max(660, dlg.winfo_reqwidth() + 20), scr_w - 40)
+        fit_h = min(dlg.winfo_reqheight() + 8, scr_h - 90)
+        dlg._preferred_size = (fit_w, fit_h)
+        dlg.geometry(f"{fit_w}x{fit_h}")
+        dlg.minsize(600, min(fit_h, 460))
         dlg.bind("<Escape>", lambda _e: dlg.destroy())
         return dlg

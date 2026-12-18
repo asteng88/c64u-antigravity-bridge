@@ -393,13 +393,54 @@ class FilteredDirectoryTree:
         return filtered
 
 
+def _sync_modern_cards(widget: tk.Misc) -> None:
+    """Force ModernTtk Card widgets inside a popup to compute their true content height before sizing."""
+    try:
+        children = widget.winfo_children()
+    except tk.TclError:
+        return
+    for child in children:
+        _sync_modern_cards(child)
+        sync_fn = getattr(child, "_sync_card_height", None)
+        if callable(sync_fn):
+            try:
+                sync_fn()
+            except Exception:
+                pass
+
+
 def center_popup(window: tk.Toplevel) -> None:
-    """Center a popup window on the active display."""
+    """Center a popup window on the active display, syncing ModernCard heights and clamping to screen."""
+    window.update_idletasks()
+    _sync_modern_cards(window)
     window.update_idletasks()
     width = max(window.winfo_width(), window.winfo_reqwidth())
     height = max(window.winfo_height(), window.winfo_reqheight())
-    x = max(0, (window.winfo_screenwidth() - width) // 2)
-    y = max(0, (window.winfo_screenheight() - height) // 2)
+    pref_size = getattr(window, "_preferred_size", None)
+    if isinstance(pref_size, (tuple, list)) and len(pref_size) == 2:
+        pw, ph = int(pref_size[0]), int(pref_size[1])
+        if pw > 1:
+            width = max(pw, window.winfo_reqwidth())
+        if ph > 1:
+            height = max(ph, window.winfo_reqheight())
+    # Respect an explicit geometry size set before mapping when available.
+    geom = window.geometry()
+    if geom and "x" in geom:
+        try:
+            wh_part = geom.split("+", 1)[0].split("-", 1)[0]
+            gw, gh = (int(v) for v in wh_part.split("x", 1))
+            if gw > 1:
+                width = max(gw, window.winfo_reqwidth())
+            if gh > 1:
+                height = max(gh, window.winfo_reqheight())
+        except ValueError:
+            pass
+    scr_w = max(640, window.winfo_screenwidth())
+    scr_h = max(480, window.winfo_screenheight())
+    width = min(width, scr_w - 40)
+    height = min(height, scr_h - 80)
+    x = max(0, (scr_w - width) // 2)
+    y = max(0, (scr_h - height) // 2)
     window.geometry(f"{width}x{height}+{x}+{y}")
 
 
@@ -3229,6 +3270,7 @@ class C64StudioApp:
                 "menu-btn-help",
                 "HELP",
                 [
+                    ("btn-user-manual", "USER MANUAL  [DOC]", self.action_show_user_manual),
                     ("btn-presets", "PRESET DEMOS  [F2]", self.action_open_presets),
                     ("btn-help", "GUIDE/CREDITS [F1]", self.action_show_help),
                     ("btn-settings", "SETTINGS     [^,]", self.action_open_settings),
@@ -11506,9 +11548,45 @@ class C64StudioApp:
             pady=6,
         ).pack(side=tk.RIGHT if ms.is_modern else tk.TOP)
 
+        def _open_full_manual() -> None:
+            dlg.destroy()
+            self.action_show_user_manual()
+
+        ms.button(
+            btn_row,
+            text="OPEN FULL USER MANUAL",
+            modern_text="Open Full User Manual",
+            icon="book_text",
+            command=_open_full_manual,
+            role="info",
+            height=34,
+            padx=14,
+            pady=6,
+        ).pack(side=tk.LEFT if ms.is_modern else tk.TOP, pady=(0 if ms.is_modern else 6, 0))
+
         dlg.bind("<Escape>", lambda _e: dlg.destroy())
         dlg.bind("<Return>", lambda _e: dlg.destroy())
         center_popup(dlg)
+
+    def action_show_user_manual(self) -> tk.Toplevel:
+        """Open the complete illustrated USER_MANUAL.md viewer with Table of Contents and screenshots."""
+        from .user_manual_window import UserManualWindow
+
+        existing = getattr(self, "_user_manual_win", None)
+        if existing is not None and getattr(existing, "dlg", None) is not None:
+            try:
+                if existing.dlg.winfo_exists():
+                    existing.dlg.lift()
+                    existing.dlg.focus_force()
+                    return existing.dlg
+            except tk.TclError:
+                pass
+
+        viewer = UserManualWindow(self)
+        self._user_manual_win = viewer
+        dlg = viewer.show_tk()
+        center_popup(dlg)
+        return dlg
 
 
     def action_validation_report(self) -> None:
