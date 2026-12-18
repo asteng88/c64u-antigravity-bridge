@@ -497,8 +497,15 @@ def test_installer_gui_initializes_and_warns_on_existing_dir(tmp_path: Path) -> 
     new_dir = tmp_path / "fresh_install"
     gui = installer.InstallerGUI(plat, new_dir)
     try:
-        gui.root.withdraw()
-        gui.root.update_idletasks()
+        gui.root.update()
+        # Verify Install & Close buttons are actually visible inside the window bounds (never pushed off-screen!)
+        root_h = gui.root.winfo_height()
+        root_y = gui.root.winfo_rooty()
+        for btn in (gui.btn_install, gui.btn_close):
+            assert btn.winfo_height() >= 20
+            btn_bottom = (btn.winfo_rooty() - root_y) + btn.winfo_height()
+            assert 0 < btn_bottom <= root_h, f"{btn.cget('text')} clipped: bottom={btn_bottom}, root_h={root_h}"
+
         assert "new folder" in gui.var_dir_hint.get().lower()
 
         existing = tmp_path / "already_here"

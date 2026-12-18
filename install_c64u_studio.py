@@ -1317,6 +1317,12 @@ class InstallerGUI:
         self._build_ui()
         self.var_dir.trace_add("write", lambda *_: self._refresh_dir_hint())
         self._refresh_dir_hint()
+        self.root.update_idletasks()
+        req_w = max(760, self.root.winfo_reqwidth() + 24)
+        req_h = max(620, self.root.winfo_reqheight() + 24)
+        max_w = max(680, self.root.winfo_screenwidth() - 80)
+        max_h = max(560, self.root.winfo_screenheight() - 100)
+        self.root.geometry(f"{min(req_w, max_w)}x{min(req_h, max_h)}")
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _configure_styles(self) -> None:
@@ -1453,9 +1459,68 @@ class InstallerGUI:
             cb.pack(fill="x", pady=1)
             self._option_checks.append(cb)
 
-        # Progress & Log Card
+        # Footer buttons — packed FIRST with side="bottom" so Install / Close are
+        # guaranteed visible at every DPI, font size, and window height on Linux/macOS/Windows.
+        footer = tk.Frame(self.root, bg=self.BG)
+        footer.pack(side="bottom", fill="x", padx=16, pady=(6, 16))
+
+        self.btn_install = tk.Button(
+            footer,
+            text="Install C64U Studio",
+            command=self._start_install,
+            bg=self.ACCENT,
+            fg="#FFFFFF",
+            activebackground=self.ACCENT_HOVER,
+            activeforeground="#FFFFFF",
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            padx=20,
+            pady=9,
+            font=("Segoe UI", 10, "bold") if os.name == "nt" else ("DejaVu Sans", 10, "bold"),
+            cursor="hand2",
+        )
+        self.btn_install.pack(side="left")
+
+        self.btn_launch = tk.Button(
+            footer,
+            text="Launch C64U Studio",
+            command=self._launch_installed,
+            bg=self.SUCCESS,
+            fg="#052E16",
+            activebackground="#059669",
+            activeforeground="#FFFFFF",
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            padx=16,
+            pady=9,
+            font=("Segoe UI", 10, "bold") if os.name == "nt" else ("DejaVu Sans", 10, "bold"),
+            state="disabled",
+            cursor="hand2",
+        )
+        self.btn_launch.pack(side="left", padx=(10, 0))
+
+        self.btn_close = tk.Button(
+            footer,
+            text="Close",
+            command=self._on_close,
+            bg=self.BORDER,
+            fg=self.FG,
+            activebackground="#475569",
+            activeforeground=self.FG,
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            padx=18,
+            pady=9,
+            cursor="hand2",
+        )
+        self.btn_close.pack(side="right")
+
+        # Progress & Log Card (packed AFTER footer so it fills remaining space without pushing buttons off-screen)
         log_card = tk.Frame(self.root, bg=self.CARD, highlightbackground=self.BORDER, highlightthickness=1)
-        log_card.pack(fill="both", expand=True, padx=16, pady=(0, 10))
+        log_card.pack(side="top", fill="both", expand=True, padx=16, pady=(0, 6))
         log_inner = tk.Frame(log_card, bg=self.CARD)
         log_inner.pack(fill="both", expand=True, padx=16, pady=12)
 
@@ -1482,6 +1547,7 @@ class InstallerGUI:
         log_frame.pack(fill="both", expand=True)
         self.txt_log = tk.Text(
             log_frame,
+            height=8,
             bg=self.LOG_BG,
             fg="#E2E8F0",
             relief="flat",
@@ -1498,58 +1564,6 @@ class InstallerGUI:
         self.txt_log.tag_configure("warn", foreground=self.WARN)
         self.txt_log.tag_configure("err", foreground=self.ERROR)
         self.txt_log.tag_configure("ok", foreground=self.SUCCESS)
-
-        # Footer buttons
-        footer = tk.Frame(self.root, bg=self.BG)
-        footer.pack(fill="x", padx=16, pady=(0, 16))
-
-        self.btn_install = tk.Button(
-            footer,
-            text="Install C64U Studio",
-            command=self._start_install,
-            bg=self.ACCENT,
-            fg="#FFFFFF",
-            activebackground=self.ACCENT_HOVER,
-            activeforeground="#FFFFFF",
-            relief="flat",
-            padx=18,
-            pady=8,
-            font=("Segoe UI", 10, "bold") if os.name == "nt" else ("DejaVu Sans", 10, "bold"),
-            cursor="hand2",
-        )
-        self.btn_install.pack(side="left")
-
-        self.btn_launch = tk.Button(
-            footer,
-            text="Launch C64U Studio",
-            command=self._launch_installed,
-            bg=self.SUCCESS,
-            fg="#052E16",
-            activebackground="#059669",
-            activeforeground="#FFFFFF",
-            relief="flat",
-            padx=16,
-            pady=8,
-            font=("Segoe UI", 10, "bold") if os.name == "nt" else ("DejaVu Sans", 10, "bold"),
-            state="disabled",
-            cursor="hand2",
-        )
-        self.btn_launch.pack(side="left", padx=(10, 0))
-
-        self.btn_close = tk.Button(
-            footer,
-            text="Close",
-            command=self._on_close,
-            bg=self.BORDER,
-            fg=self.FG,
-            activebackground="#475569",
-            activeforeground=self.FG,
-            relief="flat",
-            padx=16,
-            pady=8,
-            cursor="hand2",
-        )
-        self.btn_close.pack(side="right")
 
     def _browse_dir(self) -> None:
         if self._installing:
@@ -1652,6 +1666,9 @@ class InstallerGUI:
             inner = tk.Frame(frame, bg=self.CARD)
             inner.pack(fill="both", expand=True, padx=18, pady=16)
 
+            btn_row = tk.Frame(inner, bg=self.CARD)
+            btn_row.pack(side="bottom", fill="x", pady=(10, 0))
+
             tk.Label(
                 inner,
                 text=heading,
@@ -1659,7 +1676,7 @@ class InstallerGUI:
                 fg=self.WARN,
                 font=("Segoe UI", 11, "bold") if os.name == "nt" else ("DejaVu Sans", 11, "bold"),
                 anchor="w",
-            ).pack(fill="x", pady=(0, 8))
+            ).pack(side="top", fill="x", pady=(0, 8))
 
             tk.Label(
                 inner,
@@ -1670,10 +1687,7 @@ class InstallerGUI:
                 wraplength=500,
                 anchor="w",
                 font=("Segoe UI", 9) if os.name == "nt" else ("DejaVu Sans", 9),
-            ).pack(fill="x", pady=(0, 14))
-
-            btn_row = tk.Frame(inner, bg=self.CARD)
-            btn_row.pack(fill="x")
+            ).pack(side="top", fill="x", pady=(0, 6))
 
             def _pick(key: str) -> None:
                 result["choice"] = key
