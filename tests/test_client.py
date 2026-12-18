@@ -3,7 +3,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from c64u_studio.client import C64UClient, C64UClientError
+from c64u_studio.client import (
+    KERNAL_KEYBUF_ADDR,
+    KERNAL_KEYBUF_LEN_ADDR,
+    C64UClient,
+    C64UClientError,
+    encode_petscii_keys,
+)
 from c64u_studio.server import MCPServerHandler, create_tool_definitions, parse_address
 
 
@@ -78,6 +84,38 @@ class TestClient(unittest.TestCase):
 
         fake_client.play_sid.assert_called_once_with(sid_path, song=3)
         self.assertIn("subtune 3", result)
+
+    def test_encode_petscii_keys_handles_case_escapes_and_tokens(self):
+        self.assertEqual(encode_petscii_keys('print "hello 64u"\r'), b'PRINT "HELLO 64U"\r')
+        self.assertEqual(encode_petscii_keys(r'PRINT "HI"\r'), b'PRINT "HI"\r')
+        self.assertEqual(encode_petscii_keys("{CLR}RUN{RETURN}"), bytes([0x93]) + b"RUN\r")
+
+    def test_send_keys_injects_kernal_dma_in_10_byte_chunks(self):
+        client = C64UClient(host="c64u.test")
+        writes = []
+
+        def _fake_write(addr, data):
+            writes.append((addr, bytes(data)))
+            return {"status": "success"}
+
+        with patch.object(client, "read_memory", return_value=b"\x00"), patch.object(
+            client, "write_memory", side_effect=_fake_write
+        ):
+            res = client.send_keys('PRINT "HELLO 64U"\r', delay_ms=1)
+
+        self.assertEqual(res["status"], "keys_sent")
+        self.assertEqual(res["method"], "kernal_dma")
+        self.assertEqual(res["chunks"], 2)
+        self.assertEqual(res["bytes_sent"], 18)
+        self.assertEqual(
+            writes,
+            [
+                (KERNAL_KEYBUF_ADDR, b'PRINT "HEL'),
+                (KERNAL_KEYBUF_LEN_ADDR, b"\x0a"),
+                (KERNAL_KEYBUF_ADDR, b'LO 64U"\r'),
+                (KERNAL_KEYBUF_LEN_ADDR, b"\x08"),
+            ],
+        )
 
 
 if __name__ == "__main__":

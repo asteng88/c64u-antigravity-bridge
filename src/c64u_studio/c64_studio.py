@@ -3131,6 +3131,16 @@ class C64StudioApp:
         self._splash_alpha: float = 0.0
         self._splash_phase: str = "idle"
         self._splash_after_id: Optional[str] = None
+        self._app_icon_normal_size: int = 40
+        self._splash_start_size: int = self._app_icon_normal_size * 4  # 160px (4x normal size)
+        self._splash_current_size: int = self._splash_start_size
+        self._splash_start_pos: Tuple[int, int] = (0, 0)
+        self._splash_target_pos: Tuple[int, int] = (0, 0)
+        self._splash_frames: list[Tuple[int, ImageTk.PhotoImage]] = []
+        self._splash_icon_lbl: Optional[tk.Label] = None
+        self._app_icon_master_pil: Optional[Any] = None
+        self._app_icon_badge_img: Optional[ImageTk.PhotoImage] = None
+        self._app_icon_placeholder_img: Optional[ImageTk.PhotoImage] = None
         self._window_icon_handles: list[int] = []
         self._native_icon_window_ids: set[int] = set()
         self._c64_badge_img: Optional[ImageTk.PhotoImage] = None
@@ -4454,14 +4464,18 @@ class C64StudioApp:
         self.key_row.pack(fill=tk.X, pady=2)
         self.lbl_keys = mtk.Label(self.key_row, text="SEND KEYS:", surface_role="surface", bold=True)
         self.lbl_keys.pack(side=tk.LEFT, padx=(0, 8))
-        self.inp_keys_var = tk.StringVar(master=self.root, value='PRINT "HELLO C64U"\r')
+        self.inp_keys_var = tk.StringVar(master=self.root, value='PRINT "HELLO C64U"')
         self.inp_keys_entry = StudioEntry(
             self.key_row, textvariable=self.inp_keys_var, width=320, height=34, placeholder='PRINT "HELLO C64U"'
         )
         self.inp_keys_entry.pack(side=tk.LEFT, padx=(0, 10))
+        try:
+            self.inp_keys_entry.bind("<Return>", lambda _e: self._handle_send_keys())
+        except Exception:
+            pass
         b_send = StudioButton(
             self.key_row,
-            text="▶ INJECT KEYS TO C64",
+            text="INJECT KEYS TO C64",
             icon="play",
             bootstyle="success-pill",
             height=34,
@@ -6232,14 +6246,85 @@ class C64StudioApp:
             except tk.TclError:
                 pass
 
+    def _splash_bg_hex(self) -> str:
+        """Return the active top-bar background hex so the splash icon blends into its dock target."""
+        if self.is_modern_ui():
+            pal = getattr(self, "_modern_palette", None)
+            if isinstance(pal, dict) and pal.get("panel_bg"):
+                return str(pal["panel_bg"])
+            if HAS_MODERNTTK:
+                try:
+                    return str(mtk.ThemeManager.instance().palette.surface)
+                except Exception:
+                    pass
+        return str(THEMES[self.current_theme]["paper"])
+
+    @staticmethod
+    def _hex_to_rgb(hex_color: str) -> Tuple[int, int, int]:
+        s = hex_color.lstrip("#")
+        if len(s) == 6:
+            try:
+                return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+            except ValueError:
+                pass
+        return (24, 24, 32)
+
+    def _render_splash_icon_frame(
+        self, size: int, bg_hex: str, transparent_key: Optional[str] = None
+    ) -> Optional[ImageTk.PhotoImage]:
+        """Render a crisp LANCZOS frame of the high-res application icon at ``size x size``."""
+        if Image is None or ImageTk is None or self._app_icon_master_pil is None:
+            return None
+        resized = self._app_icon_master_pil.resize((size, size), Image.Resampling.LANCZOS)
+        bg_rgb = self._hex_to_rgb(bg_hex)
+        bg_img = Image.new("RGBA", (size, size), (*bg_rgb, 255))
+        comp = Image.alpha_composite(bg_img, resized).convert("RGB")
+        if transparent_key is not None:
+            key_rgb = self._hex_to_rgb(transparent_key)
+            alpha_ch = resized.getchannel("A")
+            # Keep smooth anti-aliased edges matted to IDE bg, punch out fully transparent corners
+            mask = alpha_ch.point(lambda a: 255 if a < 20 else 0)
+            comp.paste(key_rgb, mask=mask)
+        return ImageTk.PhotoImage(comp, master=self.root)
+
+    def _compute_splash_endpoints(self) -> Tuple[Tuple[int, int], Tuple[int, int]]:
+        """Return ``((start_x, start_y), (target_x, target_y))`` in screen coordinates."""
+        start_sz = self._splash_start_size
+        try:
+            self.root.update_idletasks()
+            rx = self.root.winfo_rootx()
+            ry = self.root.winfo_rooty()
+            rw = self.root.winfo_width()
+            rh = self.root.winfo_height()
+            if rw <= 10 or rh <= 10:
+                rw = self.root.winfo_screenwidth()
+                rh = self.root.winfo_screenheight()
+                rx, ry = 0, 0
+            start_x = rx + max(0, (rw - start_sz) // 2)
+            start_y = ry + max(0, (rh - start_sz) // 2)
+            if hasattr(self, "c64_logo_lbl") and self.c64_logo_lbl is not None and self.c64_logo_lbl.winfo_exists():
+                tx = self.c64_logo_lbl.winfo_rootx()
+                ty = self.c64_logo_lbl.winfo_rooty()
+                if tx <= 0 and ty <= 0:
+                    tx = rx + 12
+                    ty = ry + 6
+            else:
+                tx = rx + 12
+                ty = ry + 6
+            return ((start_x, start_y), (tx, ty))
+        except tk.TclError:
+            return ((200, 160), (20, 20))
+
     def _show_splash_screen(self) -> None:
-        """Display the fade-in / fade-out Station 88 Retro splash screen over the ready IDE."""
+        """Display the new high-res application icon at 4x size, then smoothly shrink it into the IDE top-left."""
         if not self.root.winfo_exists():
             return
         self._close_splash_screen()
+        self._load_badge_images()
 
-        t = THEMES[self.current_theme]
-        font_fam = str(t["font_family"])
+        bg_hex = self._splash_bg_hex()
+        transparent_key = "#010203" if os.name == "nt" else None
+        win_bg = transparent_key if transparent_key is not None else bg_hex
 
         win = tk.Toplevel(self.root)
         win.overrideredirect(True)
@@ -6247,73 +6332,48 @@ class C64StudioApp:
             win.wm_attributes("-topmost", True)
         except tk.TclError:
             pass
-        win.configure(bg=str(t["border_idle"]))
+        if transparent_key is not None:
+            try:
+                win.wm_attributes("-transparentcolor", transparent_key)
+            except tk.TclError:
+                transparent_key = None
+                win_bg = bg_hex
+        win.configure(bg=win_bg)
         self._splash_win = win
 
-        outer = tk.Frame(
-            win,
-            bg=str(t["paper"]),
-            highlightthickness=2,
-            highlightbackground=str(t["accent_bright"]),
-            padx=28,
-            pady=22,
-        )
-        outer.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        # Pre-render smooth LANCZOS frames from 4x normal size down to 1x normal size
+        self._splash_frames = []
+        start_sz = self._splash_start_size
+        end_sz = self._app_icon_normal_size
+        total_shrink = 15
+        for step in range(0, total_shrink + 1):
+            u = step / float(total_shrink)
+            ease = 3.0 * u * u - 2.0 * u * u * u
+            sz = max(end_sz, int(round(start_sz + (end_sz - start_sz) * ease)))
+            frame_img = self._render_splash_icon_frame(sz, bg_hex, transparent_key=transparent_key)
+            if frame_img is not None:
+                self._splash_frames.append((sz, frame_img))
 
-        if self._c64_badge_img is not None:
-            tk.Label(outer, image=self._c64_badge_img, bg=str(t["paper"]), bd=0).pack(pady=(0, 10))
+        first_img = self._splash_frames[0][1] if self._splash_frames else (self._app_icon_badge_img or self._c64_badge_img)
+        self._splash_icon_lbl = tk.Label(win, image=first_img, bg=win_bg, bd=0, highlightthickness=0)
+        self._splash_icon_lbl.pack(fill=tk.BOTH, expand=True)
+        self._splash_current_size = start_sz
 
-        self._splash_title_lbl = tk.Label(
-            outer,
-            text="C64U STUDIO",
-            font=(font_fam, 20, "bold"),
-            bg=str(t["paper"]),
-            fg=str(t["accent_bright"]),
-        )
-        self._splash_title_lbl.pack(pady=(0, 6))
+        # Hold the exact top-left icon slot with a transparent placeholder until the icon lands
+        if (
+            self._app_icon_placeholder_img is not None
+            and hasattr(self, "c64_logo_lbl")
+            and self.c64_logo_lbl is not None
+            and self.c64_logo_lbl.winfo_exists()
+        ):
+            try:
+                self.c64_logo_lbl.configure(image=self._app_icon_placeholder_img, bg=bg_hex)
+            except tk.TclError:
+                pass
 
-        self._splash_subtitle_lbl = tk.Label(
-            outer,
-            text="BY STATION88 RETRO",
-            font=(font_fam, 11, "bold"),
-            bg=str(t["paper"]),
-            fg=str(t["warning"]),
-        )
-        self._splash_subtitle_lbl.pack(pady=(0, 14))
-
-        rainbow_bar = tk.Canvas(outer, height=5, width=360, highlightthickness=0, bd=0, bg=str(t["paper"]))
-        rainbow_bar.pack(pady=(0, 12))
-        rainbow_cols = list(t["rainbow"])
-        seg_w = 360 / max(1, len(rainbow_cols))
-        for idx, col in enumerate(rainbow_cols):
-            rainbow_bar.create_rectangle(idx * seg_w, 0, (idx + 1) * seg_w + 1, 5, fill=str(col), outline="")
-
-        tk.Label(
-            outer,
-            text="6502 ASM  •  C (OSCAR64)  •  PYTHON  •  SID",
-            font=(font_fam, 8, "bold"),
-            bg=str(t["paper"]),
-            fg=str(t["cyan"]),
-        ).pack()
-
-        win.update_idletasks()
-        sw = max(460, win.winfo_reqwidth())
-        sh = max(210, win.winfo_reqheight())
-        try:
-            self.root.update_idletasks()
-            rx = self.root.winfo_rootx()
-            ry = self.root.winfo_rooty()
-            rw = self.root.winfo_width()
-            rh = self.root.winfo_height()
-            if rw <= 1 or rh <= 1:
-                rw = win.winfo_screenwidth()
-                rh = win.winfo_screenheight()
-                rx, ry = 0, 0
-            x = rx + max(0, (rw - sw) // 2)
-            y = ry + max(0, (rh - sh) // 2)
-        except tk.TclError:
-            x, y = 200, 160
-        win.geometry(f"{sw}x{sh}+{x}+{y}")
+        self._splash_start_pos, self._splash_target_pos = self._compute_splash_endpoints()
+        sx, sy = self._splash_start_pos
+        win.geometry(f"{start_sz}x{start_sz}+{sx}+{sy}")
 
         win.bind("<Button-1>", lambda _e: self._dismiss_splash_screen())
         win.bind("<Key>", lambda _e: self._dismiss_splash_screen())
@@ -6325,28 +6385,17 @@ class C64StudioApp:
             win.lift()
         except tk.TclError:
             pass
-        self._splash_after_id = self.root.after(120, lambda: self._step_splash_fade("fade_in", 1))
+        self._splash_after_id = self.root.after(40, lambda: self._step_splash_fade("fade_in", 1))
 
     def _center_splash_over_root(self) -> None:
         win = self._splash_win
         if win is None or not win.winfo_exists():
             return
         try:
-            self.root.update_idletasks()
-            win.update_idletasks()
-            sw = max(460, win.winfo_reqwidth())
-            sh = max(210, win.winfo_reqheight())
-            rx = self.root.winfo_rootx()
-            ry = self.root.winfo_rooty()
-            rw = self.root.winfo_width()
-            rh = self.root.winfo_height()
-            if rw <= 10 or rh <= 10:
-                rw = win.winfo_screenwidth()
-                rh = win.winfo_screenheight()
-                rx, ry = 0, 0
-            x = rx + max(0, (rw - sw) // 2)
-            y = ry + max(0, (rh - sh) // 2)
-            win.geometry(f"{sw}x{sh}+{x}+{y}")
+            self._splash_start_pos, self._splash_target_pos = self._compute_splash_endpoints()
+            sx, sy = self._splash_start_pos
+            sz = self._splash_start_size
+            win.geometry(f"{sz}x{sz}+{sx}+{sy}")
             win.lift()
         except tk.TclError:
             pass
@@ -6362,22 +6411,49 @@ class C64StudioApp:
         if phase == "fade_in":
             if step == 1:
                 self._center_splash_over_root()
-            total_in = 15
-            alpha = min(1.0, step / total_in)
+            total_in = 8
+            alpha = min(1.0, step / float(total_in))
             self._set_splash_alpha(alpha)
             if step < total_in:
-                self._splash_after_id = self.root.after(30, lambda s=step + 1: self._step_splash_fade("fade_in", s))
+                self._splash_after_id = self.root.after(18, lambda s=step + 1: self._step_splash_fade("fade_in", s))
             else:
                 self._splash_phase = "hold"
-                self._splash_after_id = self.root.after(1600, lambda: self._step_splash_fade("fade_out", 1))
+                self._splash_after_id = self.root.after(260, lambda: self._step_splash_fade("shrink", 1))
             return
 
-        if phase == "fade_out":
+        if phase in ("shrink", "fade_out"):
+            self._splash_phase = "shrink"
+            if step == 1:
+                self._splash_start_pos, self._splash_target_pos = self._compute_splash_endpoints()
             total_out = 15
-            alpha = max(0.0, 1.0 - (step / total_out))
-            self._set_splash_alpha(alpha)
+            clamped = min(step, total_out)
+            u = clamped / float(total_out)
+            ease = 3.0 * u * u - 2.0 * u * u * u
+
+            sx, sy = self._splash_start_pos
+            tx, ty = self._splash_target_pos
+            cx = int(round(sx + (tx - sx) * ease))
+            cy = int(round(sy + (ty - sy) * ease))
+
+            if self._splash_frames and clamped < len(self._splash_frames):
+                cur_sz, frame_img = self._splash_frames[clamped]
+                if self._splash_icon_lbl is not None and self._splash_icon_lbl.winfo_exists():
+                    self._splash_icon_lbl.configure(image=frame_img)
+            else:
+                cur_sz = max(
+                    self._app_icon_normal_size,
+                    int(round(self._splash_start_size + (self._app_icon_normal_size - self._splash_start_size) * ease)),
+                )
+
+            self._splash_current_size = cur_sz
+            try:
+                win.geometry(f"{cur_sz}x{cur_sz}+{cx}+{cy}")
+                win.lift()
+            except tk.TclError:
+                pass
+
             if step < total_out:
-                self._splash_after_id = self.root.after(30, lambda s=step + 1: self._step_splash_fade("fade_out", s))
+                self._splash_after_id = self.root.after(20, lambda s=step + 1: self._step_splash_fade("shrink", s))
             else:
                 self._close_splash_screen()
             return
@@ -6389,8 +6465,9 @@ class C64StudioApp:
             except tk.TclError:
                 pass
             self._splash_after_id = None
-        if self._splash_win is not None and self._splash_win.winfo_exists() and self._splash_phase != "fade_out":
-            self._step_splash_fade("fade_out", 2)
+        if self._splash_win is not None and self._splash_win.winfo_exists() and self._splash_phase != "shrink":
+            self._set_splash_alpha(1.0)
+            self._step_splash_fade("shrink", 2)
         else:
             self._close_splash_screen()
 
@@ -6403,8 +6480,23 @@ class C64StudioApp:
             self._splash_after_id = None
         win = self._splash_win
         self._splash_win = None
+        self._splash_icon_lbl = None
+        self._splash_frames = []
         self._splash_alpha = 0.0
         self._splash_phase = "done"
+        self._splash_current_size = self._app_icon_normal_size
+        # Dock the final normal-size high-res icon permanently in the Studio IDE top-left
+        icon_img = self._app_icon_badge_img or self._c64_badge_img
+        if (
+            icon_img is not None
+            and hasattr(self, "c64_logo_lbl")
+            and self.c64_logo_lbl is not None
+            and self.c64_logo_lbl.winfo_exists()
+        ):
+            try:
+                self.c64_logo_lbl.configure(image=icon_img, bg=self._splash_bg_hex())
+            except tk.TclError:
+                pass
         if win is not None:
             try:
                 if win.winfo_exists():
@@ -6467,6 +6559,23 @@ class C64StudioApp:
     def _load_badge_images(self) -> None:
         if Image is None or ImageTk is None:
             return
+        if self._app_icon_badge_img is None:
+            master_png = get_asset_path("app_icon_master.png")
+            if master_png.is_file():
+                try:
+                    with Image.open(master_png) as img:
+                        self._app_icon_master_pil = img.convert("RGBA")
+                    sz = self._app_icon_normal_size
+                    self._app_icon_badge_img = ImageTk.PhotoImage(
+                        self._app_icon_master_pil.resize((sz, sz), Image.Resampling.LANCZOS),
+                        master=self.root,
+                    )
+                    self._app_icon_placeholder_img = ImageTk.PhotoImage(
+                        Image.new("RGBA", (sz, sz), (0, 0, 0, 0)),
+                        master=self.root,
+                    )
+                except Exception:
+                    pass
         if self._c64_badge_img is None:
             c64_path = get_asset_path("8bitC64.png")
             if c64_path.is_file():
@@ -6696,8 +6805,13 @@ class C64StudioApp:
 
             self._apply_application_icon(self.root)
             self._load_badge_images()
-            if self._c64_badge_img is not None:
-                self.c64_logo_lbl.configure(image=self._c64_badge_img, bg=str(mt["panel_bg"]))
+            top_icon = (
+                self._app_icon_placeholder_img
+                if (self._splash_win is not None and self._app_icon_placeholder_img is not None)
+                else (self._app_icon_badge_img or self._c64_badge_img)
+            )
+            if top_icon is not None:
+                self.c64_logo_lbl.configure(image=top_icon, bg=str(mt["panel_bg"]))
             if hasattr(self, "_modern_top_sep") and self._modern_top_sep is not None and self._modern_top_sep.winfo_exists():
                 self._modern_top_sep.configure(bg=str(mt.get("border", "#333333")))
 
@@ -6758,8 +6872,13 @@ class C64StudioApp:
         self._apply_application_icon(self.root)
         self._load_badge_images()
 
-        if self._c64_badge_img is not None:
-            self.c64_logo_lbl.configure(image=self._c64_badge_img, bg=str(t["paper"]))
+        top_icon = (
+            self._app_icon_placeholder_img
+            if (self._splash_win is not None and self._app_icon_placeholder_img is not None)
+            else (self._app_icon_badge_img or self._c64_badge_img)
+        )
+        if top_icon is not None:
+            self.c64_logo_lbl.configure(image=top_icon, bg=str(t["paper"]))
 
         # Outer paper containers
         for frame in (
@@ -11355,14 +11474,31 @@ class C64StudioApp:
             self.notify(f"PEEK ERROR: {exc}", severity="error")
 
     def _handle_send_keys(self) -> None:
-        txt = self.inp_keys_var.get()
-        try:
-            res = self.client.send_keys(txt)
-            self._write_log(f"✓ Sent keys to C64 keyboard buffer: {res}")
-            self.notify("KEYS INJECTED INTO C64 BUFFER")
-        except Exception as exc:
-            self._write_log(f"Send Keys Error: {exc}")
-            self.notify(f"SEND KEYS ERROR: {exc}", severity="error")
+        raw = self.inp_keys_var.get()
+        if not raw:
+            self.notify("ENTER TEXT OR KEYS TO INJECT", severity="warning")
+            return
+        upper = raw.upper()
+        # Automatically press RETURN for single-line entry commands unless already present
+        if not (
+            raw.endswith(("\r", "\n", "\\r", "\\n"))
+            or upper.endswith(("{RETURN}", "{CR}", "{ENTER}"))
+        ):
+            txt = raw + "\r"
+        else:
+            txt = raw
+
+        def _worker() -> None:
+            try:
+                res = self.client.send_keys(txt)
+                self.root.after(0, lambda: self._write_log(f"✓ Sent keys to C64 keyboard buffer: {res}"))
+                self.root.after(0, lambda: self.notify("KEYS INJECTED INTO C64 BUFFER"))
+            except Exception as exc:
+                err_msg = str(exc)
+                self.root.after(0, lambda: self._write_log(f"Send Keys Error: {err_msg}"))
+                self.root.after(0, lambda: self.notify(f"SEND KEYS ERROR: {err_msg}", severity="error"))
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def action_open_presets(self) -> None:
         """Open Preset Demos & Examples Modal styled for the active UI mode (Modern or Retro C64)."""

@@ -67,7 +67,7 @@ def test_font_registration_and_credits():
 
 
 def test_c64_splash_screen_fade_and_immediate_ide(shared_root):
-    """Verify startup goes straight into the IDE with a fade-in/fade-out 'C64 Studio by Station 88 Retro' splash."""
+    """Verify startup shows the new high-res icon at 4x size and shrinks it into the IDE top-left."""
     app = C64PythonToAsmApp(root=shared_root, skip_boot=False, start_maximized=False)
     shared_root.update_idletasks()
 
@@ -75,25 +75,31 @@ def test_c64_splash_screen_fade_and_immediate_ide(shared_root):
     assert app._boot_active is False
     assert app.studio_frame.winfo_manager() == "pack"
 
-    # Splash overlay appears with expected Station 88 Retro branding and fades in then out
+    # Splash overlay appears at exact 4x normal icon size
     assert app._splash_win is not None and app._splash_win.winfo_exists()
-    assert app._splash_title_lbl.cget("text") == "C64U STUDIO"
-    assert app._splash_subtitle_lbl.cget("text") == "BY STATION88 RETRO"
+    assert app._splash_icon_lbl is not None and app._splash_icon_lbl.winfo_exists()
+    assert app._splash_start_size == app._app_icon_normal_size * 4
+    assert app._splash_current_size == app._splash_start_size
     assert app._splash_phase == "fade_in"
     assert app._splash_alpha == 0.0
 
-    # Fade in to full opacity (1.0)
-    for step in range(1, 16):
+    # Fade in quickly to full opacity (1.0)
+    for step in range(1, 9):
         app._step_splash_fade("fade_in", step)
     assert app._splash_alpha == 1.0
     assert app._splash_phase == "hold"
 
-    # Fade out to 0.0 and close cleanly
-    for step in range(1, 16):
-        app._step_splash_fade("fade_out", step)
+    # Shrink smoothly from 4x size down to 1x size and dock into IDE top-left
+    app._step_splash_fade("shrink", 7)
+    assert app._splash_phase == "shrink"
+    assert app._app_icon_normal_size < app._splash_current_size < app._splash_start_size
+
+    for step in range(8, 16):
+        app._step_splash_fade("shrink", step)
     assert app._splash_phase == "done"
     assert app._splash_win is None
-    assert app._splash_alpha == 0.0
+    assert app._splash_current_size == app._app_icon_normal_size
+    assert str(app.c64_logo_lbl.cget("image")) == str(app._app_icon_badge_img)
 
 
 def test_tui_app_mount_and_fullscreen_toggle(tk_app):

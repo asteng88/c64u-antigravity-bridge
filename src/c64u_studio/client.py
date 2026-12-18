@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -99,6 +100,71 @@ def check_firmware_version(
         supports_ftp=True,
         warning_message=None,
     )
+
+
+_PETSCII_KEY_TOKENS: Dict[str, int] = {
+    "RETURN": 0x0D,
+    "CR": 0x0D,
+    "ENTER": 0x0D,
+    "CLR": 0x93,
+    "CLEAR": 0x93,
+    "HOME": 0x13,
+    "DEL": 0x14,
+    "BS": 0x14,
+    "INS": 0x94,
+    "UP": 0x91,
+    "DOWN": 0x11,
+    "LEFT": 0x9D,
+    "RIGHT": 0x1D,
+    "RUN": 0x83,
+    "STOP": 0x03,
+}
+
+KERNAL_KEYBUF_ADDR = 0x0277  # $0277-$0280: 10-byte C64 KERNAL keyboard buffer (KEYD)
+KERNAL_KEYBUF_LEN_ADDR = 0x00C6  # $00C6: number of chars waiting in keyboard buffer (NDX)
+KERNAL_KEYBUF_MAX = 10
+
+
+def encode_petscii_keys(text: str) -> bytes:
+    """Encode an ASCII/token command string into C64 PETSCII keyboard-buffer bytes.
+
+    Supports ``\\r`` / ``\\n`` (both real control chars and literal two-char escapes
+    from single-line GUI entries) as PETSCII RETURN (``$0D``), plus optional
+    brace tokens such as ``{CLR}``, ``{HOME}``, ``{RETURN}``, ``{UP}``, ``{DOWN}``,
+    ``{LEFT}``, ``{RIGHT}``, ``{DEL}``.
+    """
+    out = bytearray()
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        # Handle literal \r / \n typed into a single-line Entry widget
+        if ch == "\\" and i + 1 < n and text[i + 1] in ("r", "n"):
+            out.append(0x0D)
+            i += 2
+            continue
+        # Handle {TOKEN} special keys
+        if ch == "{":
+            end = text.find("}", i + 1)
+            if end != -1:
+                tok = text[i + 1 : end].strip().upper()
+                if tok in _PETSCII_KEY_TOKENS:
+                    out.append(_PETSCII_KEY_TOKENS[tok])
+                    i = end + 1
+                    continue
+        if ch in ("\r", "\n"):
+            out.append(0x0D)
+        else:
+            code = ord(ch)
+            if 0x61 <= code <= 0x7A:
+                # Map ASCII lowercase a-z -> standard unshifted C64 BASIC A-Z ($41-$5A)
+                out.append(code - 0x20)
+            elif 0x20 <= code <= 0x5F:
+                out.append(code)
+            elif 0x00 <= code <= 0xFF:
+                out.append(code)
+        i += 1
+    return bytes(out)
 
 
 class C64UClientError(Exception):
@@ -367,18 +433,49 @@ class C64UClient:
 
     def send_keys(self, text: str, delay_ms: int = 40) -> Dict[str, Any]:
         """
-        Inject keystrokes directly into the C64 keyboard buffer.
-        
+        Inject keystrokes directly into the C64 KERNAL keyboard buffer via DMA.
+
+        Writes PETSCII bytes into ``$0277-$0280`` (KEYD) and sets the pending
+        character count in ``$00C6`` (NDX), chunked into <=10-byte bursts while
+        waiting for the C64 KERNAL to drain the buffer between chunks.
+
         Args:
-            text: String to type (supports PETSCII conversions and \r for Return).
-            delay_ms: Inter-character delay in milliseconds.
+            text: String to type (supports PETSCII conversions, ``\\r``/``\\n`` for Return,
+                  and brace tokens like ``{CLR}``, ``{HOME}``, ``{RETURN}``).
+            delay_ms: Inter-chunk polling/settle delay in milliseconds.
         """
-        url = f"{self.base_url}/machine:sendkey"
-        payload = {"keys": text, "delay": delay_ms}
+        petscii = encode_petscii_keys(text)
+        if not petscii:
+            return {"status": "keys_sent", "text": text, "bytes_sent": 0, "chunks": 0, "method": "kernal_dma"}
+
+        poll_s = max(0.015, min(delay_ms / 1000.0, 0.1))
+        chunks = 0
         try:
-            with httpx.Client(timeout=self.timeout) as client:
-                res = client.post(url, json=payload, headers=self._headers())
-                res.raise_for_status()
-                return {"status": "keys_sent", "text": text}
+            for offset in range(0, len(petscii), KERNAL_KEYBUF_MAX):
+                chunk = petscii[offset : offset + KERNAL_KEYBUF_MAX]
+                # Wait briefly for KERNAL to drain previous keys before writing into $0277
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline:
+                    cur = self.read_memory(KERNAL_KEYBUF_LEN_ADDR, 1)
+                    if not cur or cur[0] == 0:
+                        break
+                    time.sleep(poll_s)
+
+                self.write_memory(KERNAL_KEYBUF_ADDR, chunk)
+                self.write_memory(KERNAL_KEYBUF_LEN_ADDR, [len(chunk)])
+                chunks += 1
+
+                if offset + KERNAL_KEYBUF_MAX < len(petscii):
+                    time.sleep(poll_s)
+
+            return {
+                "status": "keys_sent",
+                "text": text,
+                "bytes_sent": len(petscii),
+                "chunks": chunks,
+                "method": "kernal_dma",
+            }
+        except C64UClientError:
+            raise
         except Exception as e:
             raise C64UClientError(f"Failed to send keystrokes: {e}") from e
