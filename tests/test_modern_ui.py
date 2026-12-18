@@ -309,14 +309,15 @@ def test_popups_follow_selected_style_while_splash_stays_retro(modern_root, isol
     app = C64StudioApp(root=modern_root, skip_boot=True, start_maximized=False)
     modern_root.update_idletasks()
 
-    # --- 1. Splash screen displays the 4x high-res app icon and shrinks into top-left ---
+    # --- 1. Splash screen displays the 8x high-res app icon (2s hold) and shrinks into top-left ---
     assert app.is_modern_ui()
     retro_t = THEMES[app.current_theme]
     app._show_splash_screen()
     modern_root.update_idletasks()
     assert app._splash_win is not None and app._splash_win.winfo_exists()
     assert app._splash_icon_lbl is not None and app._splash_icon_lbl.winfo_exists()
-    assert app._splash_start_size == app._app_icon_normal_size * 4
+    assert app._splash_start_size == app._app_icon_normal_size * 8
+    assert app._splash_hold_ms == 2000
     app._close_splash_screen()
     assert str(app.c64_logo_lbl.cget("image")) == str(app._app_icon_badge_img)
 

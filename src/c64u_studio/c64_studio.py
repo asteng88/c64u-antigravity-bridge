@@ -16,6 +16,7 @@ from __future__ import annotations
 import ast
 import ctypes
 import json
+import math
 import os
 import re
 import sys
@@ -3132,12 +3133,16 @@ class C64StudioApp:
         self._splash_phase: str = "idle"
         self._splash_after_id: Optional[str] = None
         self._app_icon_normal_size: int = 40
-        self._splash_start_size: int = self._app_icon_normal_size * 4  # 160px (4x normal size)
+        self._splash_start_size: int = self._app_icon_normal_size * 8  # 320px (8x normal size)
+        self._splash_hold_ms: int = 2000  # 2-second hold before shrink animation
         self._splash_current_size: int = self._splash_start_size
         self._splash_start_pos: Tuple[int, int] = (0, 0)
         self._splash_target_pos: Tuple[int, int] = (0, 0)
         self._splash_frames: list[Tuple[int, ImageTk.PhotoImage]] = []
         self._splash_icon_lbl: Optional[tk.Label] = None
+        self._logo_shine_frames: list[ImageTk.PhotoImage] = []
+        self._logo_shine_after_id: Optional[str] = None
+        self._logo_shine_phase: str = "idle"
         self._app_icon_master_pil: Optional[Any] = None
         self._app_icon_badge_img: Optional[ImageTk.PhotoImage] = None
         self._app_icon_placeholder_img: Optional[ImageTk.PhotoImage] = None
@@ -6415,10 +6420,10 @@ class C64StudioApp:
             alpha = min(1.0, step / float(total_in))
             self._set_splash_alpha(alpha)
             if step < total_in:
-                self._splash_after_id = self.root.after(18, lambda s=step + 1: self._step_splash_fade("fade_in", s))
+                self._splash_after_id = self.root.after(20, lambda s=step + 1: self._step_splash_fade("fade_in", s))
             else:
                 self._splash_phase = "hold"
-                self._splash_after_id = self.root.after(260, lambda: self._step_splash_fade("shrink", 1))
+                self._splash_after_id = self.root.after(self._splash_hold_ms, lambda: self._step_splash_fade("shrink", 1))
             return
 
         if phase in ("shrink", "fade_out"):
@@ -6455,8 +6460,141 @@ class C64StudioApp:
             if step < total_out:
                 self._splash_after_id = self.root.after(20, lambda s=step + 1: self._step_splash_fade("shrink", s))
             else:
-                self._close_splash_screen()
+                self._close_splash_screen(animate_shine=True)
             return
+
+    def _build_logo_edge_shine_frames(self, bg_hex: str, total_frames: int = 14) -> list[ImageTk.PhotoImage]:
+        """Pre-render a crisp sweeping metallic/cyan edge-shine animation for the docked top-left icon."""
+        if Image is None or ImageTk is None or self._app_icon_master_pil is None:
+            return []
+        try:
+            from PIL import ImageChops, ImageDraw, ImageFilter
+        except Exception:
+            return []
+
+        sz = self._app_icon_normal_size
+        base_rgba = self._app_icon_master_pil.resize((sz, sz), Image.Resampling.LANCZOS)
+        bg_rgb = self._hex_to_rgb(bg_hex)
+        bg_canvas = Image.new("RGBA", (sz, sz), (*bg_rgb, 255))
+        base_comp = Image.alpha_composite(bg_canvas, base_rgba)
+
+        alpha = base_rgba.getchannel("A")
+        # Extract the exact 2px curved perimeter rim of the icon silhouette
+        eroded = alpha.filter(ImageFilter.MinFilter(5))
+        rim_mask = ImageChops.subtract(alpha, eroded)
+        rim_glow = rim_mask.filter(ImageFilter.GaussianBlur(radius=0.8))
+
+        frames: list[ImageTk.PhotoImage] = []
+        span = float(sz * 2)
+        for idx in range(total_frames):
+            u = idx / float(max(1, total_frames - 1))
+            # Sweep a diagonal highlight band smoothly from top-left to bottom-right around the edges
+            sweep = -14.0 + (span + 28.0) * u
+            band_w = max(8.0, sz * 0.28)
+            env = math.sin(math.pi * u)  # Smooth fade in & out at endpoints
+
+            # Build diagonal intensity map
+            rim_layer = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+            face_layer = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+            rim_px = rim_layer.load()
+            face_px = face_layer.load()
+            rm_px = rim_glow.load()
+            al_px = alpha.load()
+
+            for y in range(sz):
+                for x in range(sz):
+                    a_val = al_px[x, y]
+                    if a_val < 12:
+                        continue
+                    dist = abs((x + y) - sweep)
+                    if dist >= band_w:
+                        continue
+                    t = 1.0 - (dist / band_w)
+                    glint = (t * t) * env
+                    # Strong bright white/cyan shine right along the icon's curved edges
+                    r_edge = rm_px[x, y]
+                    if r_edge > 4:
+                        edge_alpha = min(255, int(r_edge * glint * 1.45))
+                        # Pure white core with subtle cyan edge tint
+                        blue_mix = int(215 + 40 * t)
+                        green_mix = int(242 + 13 * t)
+                        rim_px[x, y] = (blue_mix, green_mix, 255, edge_alpha)
+                    # Subtle diagonal specular sheen across the icon interior
+                    sheen_alpha = min(90, int(a_val * glint * 0.28))
+                    if sheen_alpha > 0:
+                        face_px[x, y] = (235, 248, 255, sheen_alpha)
+
+            # Tiny crisp 4-point edge sparkle glint near the leading corner at peak
+            if 0.15 <= u <= 0.85:
+                draw = ImageDraw.Draw(rim_layer)
+                sp_a = int(230 * math.sin(math.pi * (u - 0.15) / 0.70))
+                sx = max(2, min(sz - 3, int(round(u * (sz - 5) + 2))))
+                sy = 2 if u < 0.5 else sz - 3
+                if al_px[sx, sy] > 20:
+                    draw.line((sx - 3, sy, sx + 3, sy), fill=(255, 255, 255, sp_a), width=1)
+                    draw.line((sx, sy - 3, sx, sy + 3), fill=(255, 255, 255, sp_a), width=1)
+
+            frame_img = Image.alpha_composite(Image.alpha_composite(base_comp, face_layer), rim_layer).convert("RGB")
+            frames.append(ImageTk.PhotoImage(frame_img, master=self.root))
+        return frames
+
+    def _start_logo_edge_shine(self) -> None:
+        """Run a quick luminous edge-shine sweep on the docked top-left IDE icon."""
+        self._cancel_logo_edge_shine()
+        if not self.root.winfo_exists():
+            return
+        if not (hasattr(self, "c64_logo_lbl") and self.c64_logo_lbl is not None and self.c64_logo_lbl.winfo_exists()):
+            return
+        bg_hex = self._splash_bg_hex()
+        self._logo_shine_frames = self._build_logo_edge_shine_frames(bg_hex, total_frames=14)
+        if not self._logo_shine_frames:
+            self._logo_shine_phase = "done"
+            return
+        self._logo_shine_phase = "shining"
+        self._step_logo_edge_shine(0)
+
+    def _step_logo_edge_shine(self, idx: int) -> None:
+        if (
+            not self.root.winfo_exists()
+            or not (hasattr(self, "c64_logo_lbl") and self.c64_logo_lbl is not None and self.c64_logo_lbl.winfo_exists())
+        ):
+            self._cancel_logo_edge_shine()
+            return
+        if idx < len(self._logo_shine_frames):
+            try:
+                self.c64_logo_lbl.configure(image=self._logo_shine_frames[idx], bg=self._splash_bg_hex())
+            except tk.TclError:
+                self._cancel_logo_edge_shine()
+                return
+            self._logo_shine_after_id = self.root.after(24, lambda nxt=idx + 1: self._step_logo_edge_shine(nxt))
+        else:
+            self._finish_logo_edge_shine()
+
+    def _finish_logo_edge_shine(self) -> None:
+        self._logo_shine_after_id = None
+        self._logo_shine_frames = []
+        self._logo_shine_phase = "done"
+        icon_img = self._app_icon_badge_img or self._c64_badge_img
+        if (
+            icon_img is not None
+            and hasattr(self, "c64_logo_lbl")
+            and self.c64_logo_lbl is not None
+            and self.c64_logo_lbl.winfo_exists()
+        ):
+            try:
+                self.c64_logo_lbl.configure(image=icon_img, bg=self._splash_bg_hex())
+            except tk.TclError:
+                pass
+
+    def _cancel_logo_edge_shine(self) -> None:
+        if self._logo_shine_after_id is not None:
+            try:
+                self.root.after_cancel(self._logo_shine_after_id)
+            except tk.TclError:
+                pass
+            self._logo_shine_after_id = None
+        self._logo_shine_frames = []
+        self._logo_shine_phase = "idle"
 
     def _dismiss_splash_screen(self) -> None:
         if self._splash_after_id is not None:
@@ -6469,9 +6607,9 @@ class C64StudioApp:
             self._set_splash_alpha(1.0)
             self._step_splash_fade("shrink", 2)
         else:
-            self._close_splash_screen()
+            self._close_splash_screen(animate_shine=False)
 
-    def _close_splash_screen(self) -> None:
+    def _close_splash_screen(self, *, animate_shine: bool = False) -> None:
         if self._splash_after_id is not None:
             try:
                 self.root.after_cancel(self._splash_after_id)
@@ -6503,6 +6641,8 @@ class C64StudioApp:
                     win.destroy()
             except tk.TclError:
                 pass
+        if animate_shine:
+            self._start_logo_edge_shine()
 
     def _finish_boot_sequence(self) -> None:
         """Show the ready-to-use C64 Studio IDE immediately."""

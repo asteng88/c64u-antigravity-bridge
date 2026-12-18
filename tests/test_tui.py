@@ -67,7 +67,7 @@ def test_font_registration_and_credits():
 
 
 def test_c64_splash_screen_fade_and_immediate_ide(shared_root):
-    """Verify startup shows the new high-res icon at 4x size and shrinks it into the IDE top-left."""
+    """Verify startup shows the new high-res icon at 8x size for 2s, shrinks to top-left, then edge-shines."""
     app = C64PythonToAsmApp(root=shared_root, skip_boot=False, start_maximized=False)
     shared_root.update_idletasks()
 
@@ -75,10 +75,11 @@ def test_c64_splash_screen_fade_and_immediate_ide(shared_root):
     assert app._boot_active is False
     assert app.studio_frame.winfo_manager() == "pack"
 
-    # Splash overlay appears at exact 4x normal icon size
+    # Splash overlay appears at exact 8x normal icon size with 2-second hold
     assert app._splash_win is not None and app._splash_win.winfo_exists()
     assert app._splash_icon_lbl is not None and app._splash_icon_lbl.winfo_exists()
-    assert app._splash_start_size == app._app_icon_normal_size * 4
+    assert app._splash_start_size == app._app_icon_normal_size * 8
+    assert app._splash_hold_ms == 2000
     assert app._splash_current_size == app._splash_start_size
     assert app._splash_phase == "fade_in"
     assert app._splash_alpha == 0.0
@@ -89,7 +90,7 @@ def test_c64_splash_screen_fade_and_immediate_ide(shared_root):
     assert app._splash_alpha == 1.0
     assert app._splash_phase == "hold"
 
-    # Shrink smoothly from 4x size down to 1x size and dock into IDE top-left
+    # Shrink smoothly from 8x size down to 1x size and dock into IDE top-left
     app._step_splash_fade("shrink", 7)
     assert app._splash_phase == "shrink"
     assert app._app_icon_normal_size < app._splash_current_size < app._splash_start_size
@@ -99,6 +100,12 @@ def test_c64_splash_screen_fade_and_immediate_ide(shared_root):
     assert app._splash_phase == "done"
     assert app._splash_win is None
     assert app._splash_current_size == app._app_icon_normal_size
+
+    # Landing triggers the edge-shine animation on the docked top-left icon
+    assert app._logo_shine_phase == "shining"
+    assert len(app._logo_shine_frames) == 14
+    app._finish_logo_edge_shine()
+    assert app._logo_shine_phase == "done"
     assert str(app.c64_logo_lbl.cget("image")) == str(app._app_icon_badge_img)
 
 
