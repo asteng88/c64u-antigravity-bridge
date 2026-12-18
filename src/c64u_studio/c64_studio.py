@@ -6457,9 +6457,10 @@ class C64StudioApp:
             try:
                 with Image.open(master_png) as img:
                     pil_master = img.convert("RGBA")
+                    self._tk_icon_128 = ImageTk.PhotoImage(pil_master.resize((128, 128), Image.Resampling.LANCZOS), master=self.root)
                     self._tk_icon_64 = ImageTk.PhotoImage(pil_master.resize((64, 64), Image.Resampling.LANCZOS), master=self.root)
                     self._tk_icon_32 = ImageTk.PhotoImage(pil_master.resize((32, 32), Image.Resampling.LANCZOS), master=self.root)
-                window.iconphoto(True, self._tk_icon_64, self._tk_icon_32)
+                window.iconphoto(True, self._tk_icon_128, self._tk_icon_64, self._tk_icon_32)
             except Exception:
                 pass
 

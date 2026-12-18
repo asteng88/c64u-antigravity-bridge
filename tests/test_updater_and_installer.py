@@ -515,5 +515,22 @@ def test_installer_gui_initializes_and_warns_on_existing_dir(tmp_path: Path) -> 
         gui.root.update_idletasks()
         hint = gui.var_dir_hint.get().lower()
         assert "already exists" in hint and "asked" in hint
+        assert gui._header_icon_photo is not None
     finally:
         gui.root.destroy()
+
+
+def test_high_res_icons_and_bounded_linux_make_jobs() -> None:
+    import build_exe
+    import setup_studio
+
+    assert build_exe.STUDIO_ICO.is_file() and build_exe.STUDIO_ICO.name == "C64U Studio.ico"
+    assert build_exe.SETUP_ICO.is_file() and build_exe.SETUP_ICO.name == "C64U_Studio_Setup.ico"
+    assert build_exe.STUDIO_ICNS.is_file() and build_exe.STUDIO_ICNS.name == "C64U Studio.icns"
+    assert build_exe.SETUP_ICNS.is_file() and build_exe.SETUP_ICNS.name == "C64U_Studio_Setup.icns"
+    assert (build_exe.ASSETS_DIR / "setup_icon.png").is_file()
+    assert (build_exe.ASSETS_DIR / "setup_icon_48.png").is_file()
+    assert (build_exe.ASSETS_DIR / "app_icon_master.png").is_file()
+
+    assert 1 <= installer._safe_make_jobs() <= 4
+    assert 1 <= setup_studio._safe_make_jobs() <= 4

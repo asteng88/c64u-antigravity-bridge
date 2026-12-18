@@ -24,6 +24,21 @@ What this installer does:
 """
 from __future__ import annotations
 
+import sys as _sys
+
+# Intercept Python 3.14+/3.15 multiprocessing helper subprocesses BEFORE other imports
+if "-c" in _sys.argv[1:]:
+    _ci = _sys.argv.index("-c", 1)
+    if _ci + 1 < len(_sys.argv) and _sys.argv[_ci + 1].startswith(
+        (
+            "from multiprocessing.resource_tracker import main",
+            "from multiprocessing.forkserver import main",
+            "import sys; from multiprocessing.forkserver import main",
+        )
+    ):
+        exec(_sys.argv[_ci + 1])
+        raise SystemExit(0)
+
 import argparse
 import hashlib
 import json
@@ -1010,6 +1025,58 @@ def install_c64u_studio(
         return install_dir
 
 
+def _safe_make_jobs() -> int:
+    """Return a bounded ``make -j`` job count so C++ builds never OOM Linux laptops.
+
+    Unbounded ``make -j`` spawns dozens of simultaneous ``g++`` processes and can
+    exhaust RAM (triggering the Linux OOM killer). Cap jobs by both CPU count
+    and available RAM (~1.5 GiB per concurrent g++ job, capped at 4).
+    """
+    cpus = os.cpu_count() or 2
+    jobs = max(1, min(4, cpus // 2 if cpus >= 4 else 1))
+    meminfo = Path("/proc/meminfo")
+    if meminfo.is_file():
+        try:
+            for line in meminfo.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.startswith("MemAvailable:"):
+                    avail_kb = int(line.split()[1])
+                    avail_mb = avail_kb // 1024
+                    mem_jobs = max(1, avail_mb // 1536)
+                    jobs = min(jobs, mem_jobs)
+                    break
+        except Exception:
+            pass
+    return max(1, jobs)
+
+
+def _disk_build_base_dir() -> Optional[Path]:
+    """Return a disk-backed temp parent on Linux so builds avoid RAM-backed /tmp tmpfs."""
+    if sys.platform.startswith("linux"):
+        try:
+            cache = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "c64u-studio-build"
+            cache.mkdir(parents=True, exist_ok=True)
+            return cache
+        except OSError:
+            return None
+    return None
+
+
+def _bundled_icon_asset(filename: str) -> Optional[Path]:
+    """Locate a bundled setup/app icon in PyInstaller ``_MEIPASS`` or source checkout."""
+    candidates: List[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "assets" / filename)
+    here = Path(__file__).resolve().parent
+    candidates.extend(
+        [
+            here / "src" / "c64u_studio" / "assets" / filename,
+            here / "icons" / filename,
+        ]
+    )
+    return next((p for p in candidates if p.is_file()), None)
+
+
 def install_toolchains(
     install_dir: Path,
     plat: PlatformInfo,
@@ -1053,13 +1120,19 @@ def install_toolchains(
         log(f"  Oscar64 already present: {osc_bin}")
     elif plat.os_name in ("linux", "macos") and shutil.which("git") and shutil.which("make") and (shutil.which("g++") or shutil.which("clang++")):
         try:
-            with tempfile.TemporaryDirectory(prefix="c64u_oscar64_", ignore_cleanup_errors=True) as tmp_osc:
+            build_base = _disk_build_base_dir()
+            with tempfile.TemporaryDirectory(
+                prefix="c64u_oscar64_",
+                dir=str(build_base) if build_base is not None else None,
+                ignore_cleanup_errors=True,
+            ) as tmp_osc:
                 build_src = Path(tmp_osc) / "oscar64"
-                log(f"  Building native Oscar64 for {plat.os_name}...")
+                jobs = _safe_make_jobs()
+                log(f"  Building native Oscar64 for {plat.os_name} (make -j{jobs})...")
                 if ctx is not None:
-                    ctx.progress(None, f"Step 3/4: Compiling native Oscar64 for {plat.os_name}...")
+                    ctx.progress(None, f"Step 3/4: Compiling native Oscar64 for {plat.os_name} (-j{jobs})...")
                 _run_command_logged(["git", "clone", "--depth", "1", OSCAR64_GIT_URL, str(build_src)], ctx, check=True)
-                _run_command_logged(["make", "-C", str(build_src / "make"), "-j"], ctx, check=True)
+                _run_command_logged(["make", "-C", str(build_src / "make"), f"-j{jobs}"], ctx, check=True)
                 built = next((p for p in build_src.rglob("oscar64") if p.is_file() and os.access(p, os.X_OK)), None)
                 if built is None:
                     built = next((p for p in build_src.rglob("oscar64") if p.is_file()), None)
@@ -1182,7 +1255,18 @@ def create_os_shortcuts(
         target = install_dir / "C64U-Studio.exe"
         if not target.is_file():
             target = install_dir / "C64U-Studio.bat"
-        ico = install_dir / "icons" / "c64_studio.ico"
+        ico = next(
+            (
+                p
+                for p in (
+                    install_dir / "icons" / "C64U Studio.ico",
+                    install_dir / "icons" / "c64_studio.ico",
+                    install_dir / "src" / "c64u_studio" / "assets" / "app_icon.ico",
+                )
+                if p.is_file()
+            ),
+            install_dir / "icons" / "C64U Studio.ico",
+        )
         start_menu = (
             Path(os.environ.get("APPDATA") or Path.home())
             / "Microsoft"
@@ -1303,6 +1387,7 @@ class InstallerGUI:
         self.root.geometry("760x660")
         self.root.minsize(640, 560)
         self.root.configure(bg=self.BG)
+        self._apply_window_icon()
 
         self._configure_styles()
 
@@ -1324,6 +1409,31 @@ class InstallerGUI:
         max_h = max(560, self.root.winfo_screenheight() - 100)
         self.root.geometry(f"{min(req_w, max_w)}x{min(req_h, max_h)}")
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _apply_window_icon(self) -> None:
+        """Apply the high-res C64U Studio Setup icon to the window titlebar and taskbar."""
+        self._win_icon_photo = None
+        self._header_icon_photo = None
+        if os.name == "nt":
+            ico = _bundled_icon_asset("setup_icon.ico") or _bundled_icon_asset("C64U_Studio_Setup.ico")
+            if ico is not None:
+                try:
+                    self.root.iconbitmap(default=str(ico))
+                except Exception:
+                    pass
+        png = _bundled_icon_asset("setup_icon.png")
+        if png is not None:
+            try:
+                self._win_icon_photo = self.tk.PhotoImage(file=str(png), master=self.root)
+                self.root.iconphoto(True, self._win_icon_photo)
+            except Exception:
+                pass
+        badge = _bundled_icon_asset("setup_icon_48.png")
+        if badge is not None:
+            try:
+                self._header_icon_photo = self.tk.PhotoImage(file=str(badge), master=self.root)
+            except Exception:
+                pass
 
     def _configure_styles(self) -> None:
         style = self.ttk.Style(self.root)
@@ -1356,9 +1466,13 @@ class InstallerGUI:
         header = tk.Frame(self.root, bg=self.CARD, highlightbackground=self.BORDER, highlightthickness=1)
         header.pack(fill="x", padx=16, pady=(16, 10))
         hdr_inner = tk.Frame(header, bg=self.CARD)
-        hdr_inner.pack(fill="x", padx=18, pady=14)
+        hdr_inner.pack(fill="x", padx=18, pady=12)
+        if self._header_icon_photo is not None:
+            tk.Label(hdr_inner, image=self._header_icon_photo, bg=self.CARD).pack(side="left", padx=(0, 14))
+        hdr_text = tk.Frame(hdr_inner, bg=self.CARD)
+        hdr_text.pack(side="left", fill="x", expand=True)
         tk.Label(
-            hdr_inner,
+            hdr_text,
             text="C64U STUDIO INSTALLER",
             bg=self.CARD,
             fg=self.FG,
@@ -1366,7 +1480,7 @@ class InstallerGUI:
         ).pack(anchor="w")
         plat_desc = f"Platform: {self.plat.os_name.title()} ({self.plat.distro_id or self.plat.arch}, {self.plat.arch})  •  Package Manager: {self.plat.pkg_manager or 'manual'}"
         tk.Label(
-            hdr_inner,
+            hdr_text,
             text=plat_desc,
             bg=self.CARD,
             fg="#38BDF8",

@@ -7,6 +7,21 @@ installing KickAssembler, and connecting to Google Antigravity (`agy`) & Claude 
 
 from __future__ import annotations
 
+import sys as _sys
+
+# Intercept Python 3.14+/3.15 multiprocessing helper subprocesses BEFORE other imports
+if "-c" in _sys.argv[1:]:
+    _ci = _sys.argv.index("-c", 1)
+    if _ci + 1 < len(_sys.argv) and _sys.argv[_ci + 1].startswith(
+        (
+            "from multiprocessing.resource_tracker import main",
+            "from multiprocessing.forkserver import main",
+            "import sys; from multiprocessing.forkserver import main",
+        )
+    ):
+        exec(_sys.argv[_ci + 1])
+        raise SystemExit(0)
+
 import argparse
 import io
 import json
@@ -386,20 +401,49 @@ def find_local_oscar64_bin(project_root: Path) -> Optional[Path]:
     return None
 
 
+def _safe_make_jobs() -> int:
+    """Return a bounded ``make -j`` job count so C++ builds never OOM Linux laptops."""
+    cpus = os.cpu_count() or 2
+    jobs = max(1, min(4, cpus // 2 if cpus >= 4 else 1))
+    meminfo = Path("/proc/meminfo")
+    if meminfo.is_file():
+        try:
+            for line in meminfo.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.startswith("MemAvailable:"):
+                    avail_mb = int(line.split()[1]) // 1024
+                    jobs = min(jobs, max(1, avail_mb // 1536))
+                    break
+        except Exception:
+            pass
+    return max(1, jobs)
+
+
 def _build_oscar64_from_source(target_dir: Path) -> Optional[Path]:
     """Build native oscar64 from upstream source on Linux/macOS using git + make + g++."""
     if not (shutil.which("git") and shutil.which("make") and (shutil.which("g++") or shutil.which("clang++"))):
         return None
     try:
-        with tempfile.TemporaryDirectory(prefix="c64u_oscar64_", ignore_cleanup_errors=True) as tmp_osc:
+        build_base: Optional[Path] = None
+        if sys.platform.startswith("linux"):
+            try:
+                build_base = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "c64u-studio-build"
+                build_base.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                build_base = None
+        with tempfile.TemporaryDirectory(
+            prefix="c64u_oscar64_",
+            dir=str(build_base) if build_base is not None else None,
+            ignore_cleanup_errors=True,
+        ) as tmp_osc:
             build_src = Path(tmp_osc) / "oscar64"
             target_dir.mkdir(parents=True, exist_ok=True)
-            print(f"  {Style.CYAN}-> Building native oscar64 from source for {platform.system()}...{Style.RESET}")
+            jobs = _safe_make_jobs()
+            print(f"  {Style.CYAN}-> Building native oscar64 from source for {platform.system()} (make -j{jobs})...{Style.RESET}")
             subprocess.run(
                 ["git", "clone", "--depth", "1", "https://github.com/drmortalwombat/oscar64.git", str(build_src)],
                 check=True,
             )
-            subprocess.run(["make", "-C", str(build_src / "make"), "-j"], check=True)
+            subprocess.run(["make", "-C", str(build_src / "make"), f"-j{jobs}"], check=True)
             built_bin = build_src / "build" / "oscar64"
             if not built_bin.is_file():
                 matches = list(build_src.rglob("oscar64"))

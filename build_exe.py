@@ -37,9 +37,30 @@ PLATFORM_TAG = "windows" if IS_WIN else ("macos" if IS_MAC else "linux")
 DEFAULT_DIST_ROOT = REPO_ROOT / "dist" if IS_WIN else REPO_ROOT / "dist" / PLATFORM_TAG
 WORK_ROOT = REPO_ROOT / "build" / f"pyinstaller_{PLATFORM_TAG}"
 
-STUDIO_ICO = ICONS_DIR / "c64_studio.ico" if (ICONS_DIR / "c64_studio.ico").is_file() else ASSETS_DIR / "app_icon.ico"
-SETUP_ICO = ICONS_DIR / "c64_studio_setup.ico" if (ICONS_DIR / "c64_studio_setup.ico").is_file() else STUDIO_ICO
-STUDIO_ICNS = ICONS_DIR / "c64u_studio.icns"
+STUDIO_ICO = (
+    ICONS_DIR / "C64U Studio.ico"
+    if (ICONS_DIR / "C64U Studio.ico").is_file()
+    else (ICONS_DIR / "c64_studio.ico" if (ICONS_DIR / "c64_studio.ico").is_file() else ASSETS_DIR / "app_icon.ico")
+)
+SETUP_ICO = (
+    ICONS_DIR / "C64U_Studio_Setup.ico"
+    if (ICONS_DIR / "C64U_Studio_Setup.ico").is_file()
+    else (
+        ICONS_DIR / "c64_studio_setup.ico"
+        if (ICONS_DIR / "c64_studio_setup.ico").is_file()
+        else (ASSETS_DIR / "setup_icon.ico" if (ASSETS_DIR / "setup_icon.ico").is_file() else STUDIO_ICO)
+    )
+)
+STUDIO_ICNS = (
+    ICONS_DIR / "C64U Studio.icns"
+    if (ICONS_DIR / "C64U Studio.icns").is_file()
+    else ICONS_DIR / "c64u_studio.icns"
+)
+SETUP_ICNS = (
+    ICONS_DIR / "C64U_Studio_Setup.icns"
+    if (ICONS_DIR / "C64U_Studio_Setup.icns").is_file()
+    else STUDIO_ICNS
+)
 
 HIDDEN_IMPORTS = [
     "PIL.Image",
@@ -69,7 +90,7 @@ HIDDEN_IMPORTS = [
 ]
 
 
-def _copy_tree_filtered(src: Path, dst: Path) -> None:
+def _copy_tree_filtered(src: Path, dst: Path, extra_ignore: tuple[str, ...] = ()) -> None:
     if not src.is_dir():
         return
     if dst.exists():
@@ -77,7 +98,7 @@ def _copy_tree_filtered(src: Path, dst: Path) -> None:
     shutil.copytree(
         src,
         dst,
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", ".pytest_cache"),
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", ".pytest_cache", *extra_ignore),
     )
 
 
@@ -91,10 +112,24 @@ def build_studio(py_exe: str, dist_root: Path) -> None:
     dist_root.mkdir(parents=True, exist_ok=True)
     entry = WORK_ROOT / "c64_studio_entry.py"
     entry.write_text(
+        "import sys\n"
+        "# Intercept Python 3.14+/3.15 multiprocessing helper subprocesses (e.g. '-B -S -I -c ...')\n"
+        "# BEFORE importing c64u_studio/Tk to prevent recursive fork-bomb / OOM on Linux.\n"
+        "if '-c' in sys.argv[1:]:\n"
+        "    _ci = sys.argv.index('-c', 1)\n"
+        "    if _ci + 1 < len(sys.argv):\n"
+        "        _cmd = sys.argv[_ci + 1]\n"
+        "        if _cmd.startswith((\n"
+        "            'from multiprocessing.resource_tracker import main',\n"
+        "            'from multiprocessing.forkserver import main',\n"
+        "            'import sys; from multiprocessing.forkserver import main',\n"
+        "        )):\n"
+        "            exec(_cmd)\n"
+        "            raise SystemExit(0)\n"
         "import multiprocessing\n"
+        "multiprocessing.freeze_support()\n"
         "from c64u_studio.c64_studio import main\n"
         "if __name__ == '__main__':\n"
-        "    multiprocessing.freeze_support()\n"
         "    main()\n",
         encoding="utf-8",
     )
@@ -184,8 +219,8 @@ def build_setup(py_exe: str, app_dist_dir: Path) -> None:
     ]
     if IS_WIN and SETUP_ICO.is_file():
         cmd.extend(["--icon", str(SETUP_ICO)])
-    elif IS_MAC and STUDIO_ICNS.is_file():
-        cmd.extend(["--icon", str(STUDIO_ICNS)])
+    elif IS_MAC and SETUP_ICNS.is_file():
+        cmd.extend(["--icon", str(SETUP_ICNS)])
     cmd.append(str(REPO_ROOT / "setup_studio.py"))
 
     _run(cmd)
@@ -195,6 +230,7 @@ def build_installer(py_exe: str, dist_root: Path) -> None:
     """Compile the zero-dependency standalone C64U-Studio-Installer single-file GUI+CLI binary."""
     WORK_ROOT.mkdir(parents=True, exist_ok=True)
     dist_root.mkdir(parents=True, exist_ok=True)
+    sep = ";" if os.name == "nt" else ":"
     cmd = [
         py_exe,
         "-m",
@@ -220,10 +256,14 @@ def build_installer(py_exe: str, dist_root: Path) -> None:
         "--hidden-import",
         "tkinter.messagebox",
     ]
+    for icon_asset in ("setup_icon.ico", "setup_icon.png", "setup_icon_48.png", "app_icon_master.png"):
+        p = ASSETS_DIR / icon_asset
+        if p.is_file():
+            cmd.extend(["--add-data", f"{p}{sep}assets"])
     if IS_WIN and SETUP_ICO.is_file():
         cmd.extend(["--icon", str(SETUP_ICO)])
-    elif IS_MAC and STUDIO_ICNS.is_file():
-        cmd.extend(["--icon", str(STUDIO_ICNS)])
+    elif IS_MAC and SETUP_ICNS.is_file():
+        cmd.extend(["--icon", str(SETUP_ICNS)])
     cmd.append(str(REPO_ROOT / "install_c64u_studio.py"))
 
     _run(cmd)
@@ -253,11 +293,12 @@ def copy_runtime_folders(app_dist_dir: Path) -> None:
     print(f"> Copying tools/, examples/, icons/, and USER_MANUAL.md into {app_dist_dir}...")
     _copy_tree_filtered(REPO_ROOT / "tools", app_dist_dir / "tools")
     _copy_tree_filtered(REPO_ROOT / "examples", app_dist_dir / "examples")
-    _copy_tree_filtered(ICONS_DIR, app_dist_dir / "icons")
-    master_png = ASSETS_DIR / "app_icon_master.png"
-    if master_png.is_file():
-        (app_dist_dir / "icons").mkdir(parents=True, exist_ok=True)
-        shutil.copy2(master_png, app_dist_dir / "icons" / "app_icon_master.png")
+    _copy_tree_filtered(ICONS_DIR, app_dist_dir / "icons", extra_ignore=("*.svg",))
+    for asset_name in ("app_icon_master.png", "setup_icon.png"):
+        src_asset = ASSETS_DIR / asset_name
+        if src_asset.is_file():
+            (app_dist_dir / "icons").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_asset, app_dist_dir / "icons" / asset_name)
     if USER_MANUAL_FILE.is_file():
         shutil.copy2(USER_MANUAL_FILE, app_dist_dir / "USER_MANUAL.md")
     if VERSION_FILE.is_file():
