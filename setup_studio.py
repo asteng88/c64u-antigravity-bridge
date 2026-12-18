@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-C64U Antigravity Bridge - Interactive Setup & Configuration Wizard
+C64U Studio - Interactive Setup & Configuration Wizard
 Guides users through configuring the C64 Ultimate bridge, setting up the CLI,
 installing KickAssembler, and connecting to Google Antigravity (`agy`) & Claude Code (`claude`).
 """
@@ -53,7 +53,7 @@ Style.enable_windows_ansi()
 def print_banner():
     print(f"""
 {Style.CYAN}{Style.BOLD}========================================================================
-             C64U ANTIGRAVITY BRIDGE - SETUP WIZARD             
+             C64U STUDIO - SETUP WIZARD             
 ========================================================================{Style.RESET}
   {Style.MAGENTA}Bridge Google Antigravity & Commodore 64 Ultimate (C64U){Style.RESET}
   * Cross-compile 6502 assembly with KickAssembler
@@ -143,7 +143,7 @@ ADOPTIUM_JRE17_WIN64_URL = (
     "https://api.adoptium.net/v3/binary/latest/17/ga/windows/x64/jre/hotspot/normal/eclipse"
 )
 OSCAR64_RELEASES_API = "https://api.github.com/repos/drmortalwombat/oscar64/releases/latest"
-C64_STUDIO_GITHUB_REPO = os.getenv("C64_STUDIO_GITHUB_REPO", "asteng88/c64u-antigravity-bridge")
+C64_STUDIO_GITHUB_REPO = os.getenv("C64_STUDIO_GITHUB_REPO", "asteng88/c64u-studio")
 VERSION_STAMP_FILE = ".c64_studio_version"
 APP_VERSION = "0.2.3"
 
@@ -233,7 +233,7 @@ def download_and_extract_kickass(target_dir: Path) -> Optional[Path]:
     try:
         req = urllib.request.Request(
             url,
-            headers={"User-Agent": "C64U-Antigravity-Bridge-Setup/1.0"},
+            headers={"User-Agent": "C64U-Studio-Setup/1.0"},
         )
         with urllib.request.urlopen(req, timeout=60) as resp:
             content = resp.read()
@@ -570,9 +570,9 @@ def offer_java_installation(interactive: bool):
 
 
 def setup_cli_and_virtualenv(project_root: Path) -> bool:
-    """Set up the Python virtual environment and install the c64u-bridge package."""
+    """Set up the Python virtual environment and install the c64u-studio package."""
     print(f"\n{Style.CYAN}------------------------------------------------------------------------{Style.RESET}")
-    print(f"{Style.BOLD}Setting up C64U Bridge CLI & Python Environment{Style.RESET}")
+    print(f"{Style.BOLD}Setting up C64U Studio CLI & Python Environment{Style.RESET}")
     print(f"{Style.CYAN}------------------------------------------------------------------------{Style.RESET}")
 
     uv_path = find_uv_executable()
@@ -583,14 +583,14 @@ def setup_cli_and_virtualenv(project_root: Path) -> bool:
         if not venv_dir.exists():
             print(f"  -> Creating virtual environment with uv...")
             subprocess.run([uv_path, "venv", str(venv_dir)], check=True, cwd=project_root)
-        print(f"  -> Installing c64u-bridge in editable mode...")
+        print(f"  -> Installing c64u-studio in editable mode...")
         res = subprocess.run([uv_path, "pip", "install", "-e", "."], cwd=project_root)
         if res.returncode != 0:
             print(f"  {Style.RED}! Failed to install package with uv.{Style.RESET}")
             return False
         # Also install into uv tool environment for global CLI PATH availability
         try:
-            print(f"  -> Installing c64u-bridge as global tool into PATH...")
+            print(f"  -> Installing c64u-studio as global tool into PATH...")
             subprocess.run([uv_path, "tool", "install", "--editable", "."], cwd=project_root, capture_output=True)
         except Exception:
             pass
@@ -601,7 +601,7 @@ def setup_cli_and_virtualenv(project_root: Path) -> bool:
             subprocess.run([sys.executable, "-m", "venv", str(venv_dir)], check=True, cwd=project_root)
 
         pip_exe = venv_dir / "Scripts" / "pip.exe" if platform.system() == "Windows" else venv_dir / "bin" / "pip"
-        print(f"  -> Installing c64u-bridge in editable mode with pip...")
+        print(f"  -> Installing c64u-studio in editable mode with pip...")
         res = subprocess.run([str(pip_exe), "install", "-e", "."], cwd=project_root)
         if res.returncode != 0:
             print(f"  {Style.RED}! Failed to install package with pip.{Style.RESET}")
@@ -614,25 +614,25 @@ def setup_cli_and_virtualenv(project_root: Path) -> bool:
 
 
 def create_cli_launchers(project_root: Path):
-    """Generate root directory launcher scripts (c64u-bridge.ps1, c64u-bridge.cmd)."""
+    """Generate root directory launcher scripts (c64u-studio.ps1, c64u-studio.cmd)."""
     # Windows CMD
-    cmd_launcher = project_root / "c64u-bridge.cmd"
+    cmd_launcher = project_root / "c64u-studio.cmd"
     cmd_launcher.write_text(
-        '@echo off\r\n"%~dp0.venv\\Scripts\\c64u-bridge.exe" %*\r\n',
+        '@echo off\r\n"%~dp0.venv\\Scripts\\c64u-studio.exe" %*\r\n',
         encoding="utf-8",
     )
 
     # Windows PowerShell
-    ps_launcher = project_root / "c64u-bridge.ps1"
+    ps_launcher = project_root / "c64u-studio.ps1"
     ps_launcher.write_text(
         '$PSScriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path\r\n'
-        '& "$PSScriptRoot\\.venv\\Scripts\\c64u-bridge.exe" @args\r\n',
+        '& "$PSScriptRoot\\.venv\\Scripts\\c64u-studio.exe" @args\r\n',
         encoding="utf-8",
     )
 
     # Unix / Git Bash shell script
-    sh_launcher = project_root / "c64u-bridge"
-    sh_content = '#!/usr/bin/env bash\nDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\nexec "$DIR/.venv/bin/c64u-bridge" "$@"\n'
+    sh_launcher = project_root / "c64u-studio"
+    sh_content = '#!/usr/bin/env bash\nDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\nexec "$DIR/.venv/bin/c64u-studio" "$@"\n'
     sh_launcher.write_text(sh_content, encoding="utf-8")
     try:
         sh_launcher.chmod(0o755)
@@ -644,7 +644,7 @@ def test_c64u_connection(host: str, port: int, password: Optional[str] = None) -
     """Test HTTP connectivity to the C64U REST API."""
     print(f"\n{Style.CYAN}-> Testing connection to C64U at http://{host}:{port}...{Style.RESET}")
     url = f"http://host:{port}/v1/info".replace("host", host)
-    headers = {"User-Agent": "C64U-Bridge-Setup/1.0"}
+    headers = {"User-Agent": "C64U-Studio-Setup/1.0"}
     if password:
         headers["X-Password"] = password
 
@@ -743,7 +743,7 @@ def save_ai_provider_preference(provider: str) -> Path:
     target = (
         Path(override.strip()).expanduser()
         if override and override.strip()
-        else Path.home() / ".config" / "c64u-bridge" / "studio_settings.json"
+        else Path.home() / ".config" / "c64u-studio" / "studio_settings.json"
     )
     data: Dict[str, Any] = {}
     if target.is_file():
@@ -773,7 +773,7 @@ def save_configuration(
     env_file = project_root / ".env"
     lines = [
         "# ====================================================================",
-        "# C64U Antigravity Bridge Configuration",
+        "# C64U Studio Configuration",
         "# ====================================================================",
         f"C64U_HOST={host}",
         f"C64U_PORT={port}",
@@ -804,7 +804,7 @@ def save_configuration(
     kickass_str = str(kickass_jar.resolve()) if kickass_jar and kickass_jar.exists() else ""
     mcp_data = {
         "mcpServers": {
-            "c64u-bridge": {
+            "c64u-studio": {
                 "command": "uv",
                 "args": ["run", "--no-sync", "--directory", str(project_root.resolve()), "c64u-mcp"],
                 "env": {
@@ -816,7 +816,7 @@ def save_configuration(
         }
     }
     if password:
-        mcp_data["mcpServers"]["c64u-bridge"]["env"]["C64U_PASSWORD"] = password
+        mcp_data["mcpServers"]["c64u-studio"]["env"]["C64U_PASSWORD"] = password
 
     mcp_config_path.write_text(json.dumps(mcp_data, indent=2) + "\n", encoding="utf-8")
     print(f"  {Style.GREEN}* Updated Antigravity MCP config: {mcp_config_path}{Style.RESET}")
@@ -834,7 +834,7 @@ def save_configuration(
                 claude_proj_data = {}
         if "mcpServers" not in claude_proj_data or not isinstance(claude_proj_data["mcpServers"], dict):
             claude_proj_data["mcpServers"] = {}
-        claude_proj_data["mcpServers"]["c64u-bridge"] = mcp_data["mcpServers"]["c64u-bridge"]
+        claude_proj_data["mcpServers"]["c64u-studio"] = mcp_data["mcpServers"]["c64u-studio"]
         claude_project_mcp.write_text(json.dumps(claude_proj_data, indent=2) + "\n", encoding="utf-8")
         print(f"  {Style.GREEN}* Updated Claude Code MCP config: {claude_project_mcp}{Style.RESET}")
     except Exception:
@@ -865,18 +865,18 @@ def save_configuration(
                     existing = {}
                 if "mcpServers" not in existing or not isinstance(existing["mcpServers"], dict):
                     existing["mcpServers"] = {}
-                existing["mcpServers"]["c64u-bridge"] = mcp_data["mcpServers"]["c64u-bridge"]
+                existing["mcpServers"]["c64u-studio"] = mcp_data["mcpServers"]["c64u-studio"]
                 global_mcp_path.write_text(json.dumps(existing, indent=2) + "\n", encoding="utf-8")
                 print(f"  {Style.GREEN}* Updated {label} environment config: {global_mcp_path}{Style.RESET}")
         except Exception:
             pass
 
-    # Install rules to .agents/rules/c64-bridge.md if antigravity/rules.md exists
+    # Install rules to .agents/rules/c64u-studio.md if antigravity/rules.md exists
     rules_src = antigravity_dir / "rules.md"
     if rules_src.exists():
         workspace_rules_dir = project_root / ".agents" / "rules"
         workspace_rules_dir.mkdir(parents=True, exist_ok=True)
-        rules_dest = workspace_rules_dir / "c64-bridge.md"
+        rules_dest = workspace_rules_dir / "c64u-studio.md"
         shutil.copy2(rules_src, rules_dest)
         print(f"  {Style.GREEN}* Installed agent rules into workspace: {rules_dest}{Style.RESET}")
 
@@ -1088,7 +1088,7 @@ def launch_windows_self_updater_and_exit(project_root: Path, staged: Dict[str, A
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Interactive Setup Wizard for C64 Studio & C64U Antigravity Bridge",
+        description="Interactive Setup Wizard for C64 Studio & C64U Studio",
     )
     parser.add_argument("--host", help="C64U IP address or hostname")
     parser.add_argument("--port", type=int, default=80, help="C64U REST API port (default: 80)")
@@ -1256,7 +1256,7 @@ def main():
         setup_cli = True
         if interactive:
             setup_cli = prompt_yes_no(
-                "\nSet up C64U Bridge CLI and install python dependencies in editable mode?",
+                "\nSet up C64U Studio CLI and install python dependencies in editable mode?",
                 default_yes=True,
             )
         if setup_cli:
@@ -1350,18 +1350,18 @@ def main():
 
 {Style.BOLD}Quick Start Usage:{Style.RESET}
   * Check C64U Status:
-      {Style.CYAN}.\\c64u-bridge status{Style.RESET}
+      {Style.CYAN}.\\c64u-studio status{Style.RESET}
   * Inspect Live Screen Memory ($0400-$07E7):
-      {Style.CYAN}.\\c64u-bridge screen --color{Style.RESET}
+      {Style.CYAN}.\\c64u-studio screen --color{Style.RESET}
   * Compile & DMA Run 6502 Assembly:
-      {Style.CYAN}.\\c64u-bridge run examples/hello_world.asm{Style.RESET}
+      {Style.CYAN}.\\c64u-studio run examples/hello_world.asm{Style.RESET}
 
 {Style.BOLD}AI CLI Integration (Active: {chosen_provider}):{Style.RESET}
   * Antigravity MCP Config: {Style.CYAN}antigravity/antigravity.json{Style.RESET}
   * Claude Code MCP Config: {Style.CYAN}.mcp.json{Style.RESET}
-  * C64 Hardware Rules:     {Style.CYAN}.agents/rules/c64-bridge.md{Style.RESET}
+  * C64 Hardware Rules:     {Style.CYAN}.agents/rules/c64u-studio.md{Style.RESET}
   * Launch MCP Server:
-      {Style.CYAN}.\\c64u-bridge mcp{Style.RESET}
+      {Style.CYAN}.\\c64u-studio mcp{Style.RESET}
 """)
 
 

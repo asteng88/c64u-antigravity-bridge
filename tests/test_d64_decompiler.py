@@ -5,7 +5,7 @@ Unit tests for D64 disk image parser, TAP extractor, and MOS 6502 PRG decompiler
 from pathlib import Path
 import pytest
 
-from c64u_bridge.d64 import (
+from c64u_studio.d64 import (
     create_d64,
     read_d64,
     petscii_to_ascii,
@@ -13,12 +13,12 @@ from c64u_bridge.d64 import (
     track_sector_to_offset,
     D64Disk,
 )
-from c64u_bridge.tap import (
+from c64u_studio.tap import (
     prg_to_tap,
     extract_prgs_from_tap,
     tap_to_prg,
 )
-from c64u_bridge.prg_decompiler import (
+from c64u_studio.prg_decompiler import (
     detokenize_basic,
     decompile_prg,
     decompile_d64_file,
@@ -171,7 +171,7 @@ def test_decompile_prg_with_basic_and_vic():
     assert "VIC_BG_COLOR0" in result.assembly
 
     # Re-compile with KickAssembler if available and verify zero address drift (entry_main == $0810)
-    from c64u_bridge.compiler import CrossCompiler
+    from c64u_studio.compiler import CrossCompiler
     comp = CrossCompiler()
     if comp.kickass_jar and Path(comp.kickass_jar).is_file():
         import tempfile
@@ -226,7 +226,7 @@ def test_decompile_tap_file(tmp_path):
 
 def test_save_prg_to_d64(tmp_path):
     """Verify packaging PRG into D64 disk image."""
-    from c64u_bridge.d64 import save_prg_to_d64, read_d64_file
+    from c64u_studio.d64 import save_prg_to_d64, read_d64_file
 
     prg_bytes = bytes([0x01, 0x08, 0xA9, 0x07, 0x8D, 0x20, 0xD0, 0x60])
     prg_file = tmp_path / "game.prg"
@@ -247,8 +247,8 @@ def test_save_prg_to_d64(tmp_path):
 
 def test_compilation_result_to_d64(tmp_path):
     """Verify CompilationResult.to_d64 helper method."""
-    from c64u_bridge.compiler import CompilationResult
-    from c64u_bridge.d64 import read_d64_file
+    from c64u_studio.compiler import CompilationResult
+    from c64u_studio.d64 import read_d64_file
 
     prg_file = tmp_path / "app.prg"
     prg_bytes = bytes([0x01, 0x08, 0x00, 0x60])
@@ -315,7 +315,7 @@ def test_decompile_explanatory_comments_and_hardware_decoding():
 
 def test_decompile_d64_loader_main_both_scopes(tmp_path):
     """Verify decompiling a multi-PRG D64 disk with scope='loader', 'main', and 'both'."""
-    from c64u_bridge.prg_decompiler import inspect_media_stages
+    from c64u_studio.prg_decompiler import inspect_media_stages
 
     # Small boot loader at $0801
     loader_prg = bytes([0x01, 0x08, 0x78, 0xA9, 0x00, 0x8D, 0x20, 0xD0, 0x60])
@@ -396,7 +396,7 @@ def test_kickassembler_version_check_and_updater(tmp_path):
     """Verify CrossCompiler checks KickAssembler version and updates KickAss.jar from zip archive."""
     import io
     import zipfile
-    from c64u_bridge.compiler import CrossCompiler
+    from c64u_studio.compiler import CrossCompiler
 
     compiler = CrossCompiler()
     inst_ver = compiler.get_installed_kickass_version()
@@ -429,7 +429,7 @@ def test_automated_deployment_validation_report_and_diff(tmp_path):
     load/exec status, Screen RAM snapshot, hardware register values, and diffs
     between consecutive deployments.
     """
-    from c64u_bridge.validation_report import DeploymentValidator
+    from c64u_studio.validation_report import DeploymentValidator
 
     class _MockC64UClient:
         host = "192.168.1.64"
@@ -527,7 +527,7 @@ def test_automated_deployment_validation_report_and_diff(tmp_path):
 def test_oscar64_compiler_detection_and_invocation(tmp_path):
     """Verify Oscar64 C/C++ compiler detection and command-line orchestration."""
     from unittest.mock import patch
-    from c64u_bridge.compiler import CrossCompiler
+    from c64u_studio.compiler import CrossCompiler
 
     compiler = CrossCompiler(oscar64_bin="oscar64")
 
@@ -563,7 +563,7 @@ def test_oscar64_compiler_detection_and_invocation(tmp_path):
 
         return _Res()
 
-    with patch("c64u_bridge.compiler.subprocess.run", side_effect=_fake_oscar64_run):
+    with patch("c64u_studio.compiler.subprocess.run", side_effect=_fake_oscar64_run):
         res = compiler.compile(c_oscar, output_prg=out_prg, assembler="auto")
         assert res.success is True
         assert res.output_prg == out_prg
@@ -574,7 +574,7 @@ def test_oscar64_compiler_detection_and_invocation(tmp_path):
 def test_oscar64_real_compile_to_prg_and_asm(tmp_path):
     """Verify real Oscar64 binary compiles C/C++ to PRG and generates annotated 6502 .asm when installed."""
     import pytest
-    from c64u_bridge.compiler import CrossCompiler
+    from c64u_studio.compiler import CrossCompiler
 
     compiler = CrossCompiler()
     if not compiler._is_tool_available(compiler.oscar64_bin):

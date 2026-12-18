@@ -3,8 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from c64u_bridge.compiler import CrossCompiler
-from c64u_bridge.env import find_default_kickass_jar, find_project_root, load_env
+from c64u_studio.compiler import CrossCompiler
+from c64u_studio.env import find_default_kickass_jar, find_project_root, load_env
 
 
 class TestEnv(unittest.TestCase):

@@ -3,9 +3,9 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "c64u-bridge"
+name = "c64u-studio"
 version = "0.2.3"
-description = "Agent-driven bridge connecting Google Antigravity to the Commodore 64 Ultimate (C64U) for 6502 assembly compilation, DMA execution, and real-time hardware telemetry."
+description = "Commodore 64 Ultimate (C64U) Multi-Language IDE, Sprite Studio, and AI Hardware Development Suite for 6502 assembly, C (Oscar64), Python, BASIC, and SID."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
@@ -51,14 +51,13 @@ dev = [
 ]
 
 [project.scripts]
-c64-studio = "c64u_bridge.c64_studio:main"
-c64u = "c64u_bridge.cli:main"
-c64u-bridge = "c64u_bridge.cli:main"
-c64u-mcp = "c64u_bridge.server:main"
-c64u-py2asm = "c64u_bridge.c64_studio:main"
+c64-studio = "c64u_studio.c64_studio:main"
+c64u = "c64u_studio.cli:main"
+c64u-mcp = "c64u_studio.server:main"
+c64u-py2asm = "c64u_studio.c64_studio:main"
 
 [project.gui-scripts]
-c64u-studio = "c64u_bridge.c64_studio:main"
+c64u-studio = "c64u_studio.c64_studio:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/c64u_bridge"]
+packages = ["src/c64u_studio"]

@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from c64u_bridge.sprite import MultiPlatformSpriteFrame, SpriteAnimationProject
-from c64u_bridge.sprite_scanner import (
+from c64u_studio.sprite import MultiPlatformSpriteFrame, SpriteAnimationProject
+from c64u_studio.sprite_scanner import (
     reinsert_sprite_group,
     reinsert_sprite_group_detailed,
     scan_asm_sprites,
@@ -160,8 +160,8 @@ def test_scan_and_reinsert_c_array_and_python_ascii_sprites():
 
 def test_studio_auto_find_load_adjust_and_reinsert_roundtrip(tmp_path):
     """End-to-end UI flow: Studio editor -> Find Game Sprites -> Load -> Edit -> Re-Insert into Code."""
-    from c64u_bridge.c64_studio import C64StudioApp
-    from c64u_bridge.sprite_studio_window import SpriteStudioWindow
+    from c64u_studio.c64_studio import C64StudioApp
+    from c64u_studio.sprite_studio_window import SpriteStudioWindow
 
     root = getattr(tk, "_default_root", None)
     if root is None:
@@ -276,7 +276,7 @@ def test_scan_and_reinsert_decompiled_dodgeball_88_asm():
 
 def test_studio_find_sprites_in_decompiled_dodgeball_editor():
     """End-to-end Studio flow with dodgeball_88.asm open in the editor."""
-    from c64u_bridge.c64_studio import C64StudioApp
+    from c64u_studio.c64_studio import C64StudioApp
 
     repo_root = Path(__file__).resolve().parents[1]
     dodgeball_asm = repo_root / "game_dev" / "dodgeball_88" / "dodgeball_88.asm"
@@ -516,7 +516,7 @@ def test_origin_block_and_sid_music_table_exclusion():
 
 def test_studio_reinsert_safe_after_tab_switch(tmp_path):
     """Switching editor tabs before clicking Re-Insert must update the original tab, never the newly active tab."""
-    from c64u_bridge.c64_studio import C64StudioApp
+    from c64u_studio.c64_studio import C64StudioApp
 
     root = getattr(tk, "_default_root", None)
     if root is None:

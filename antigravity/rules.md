@@ -73,7 +73,7 @@ When generating software for the Commodore 64 (MOS 6510 CPU / VIC-II / SID) on t
 ## 5. Development Cycle & Tooling
 * **Language Selection**:
   * **KickAssembler Assembly (`.asm`)**: **Preferred**. Essential for cycle-exact raster splits, multicolor graphics, full SID music, and sprite multiplexing.
-  * **Python (`.py`)**: Supported via `c64u_bridge.transpiler`. Use for rapid gameplay prototyping, text logic, and hybrid scripts with `asm(""" ... """)`.
+  * **Python (`.py`)**: Supported via `c64u_studio.transpiler`. Use for rapid gameplay prototyping, text logic, and hybrid scripts with `asm(""" ... """)`.
 * **KickAssembler Syntax Rules**:
   * Constants used in immediate instructions (e.g. `cpx #seq_len`) must be defined **before** their appearance in the code.
 * **Non-Invasive Verification**:

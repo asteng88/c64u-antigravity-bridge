@@ -20,18 +20,18 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from c64u_bridge.client import (
+from c64u_studio.client import (
     C64UClient,
     MIN_RECOMMENDED_FIRMWARE,
     check_firmware_version,
     parse_firmware_version,
 )
-from c64u_bridge.crt import BANK_HALF_SIZE, prg_to_crt, read_crt
-from c64u_bridge.ftp_deploy import C64UFTPDeployer, deploy_to_c64u_ftp
-from c64u_bridge.project import create_made_for_u_game
-from c64u_bridge.server import MCPServerHandler
-from c64u_bridge.title_config import TitleConfig, infer_title_config, parse_title_cfg
-from c64u_bridge.validation_report import DeploymentValidator
+from c64u_studio.crt import BANK_HALF_SIZE, prg_to_crt, read_crt
+from c64u_studio.ftp_deploy import C64UFTPDeployer, deploy_to_c64u_ftp
+from c64u_studio.project import create_made_for_u_game
+from c64u_studio.server import MCPServerHandler
+from c64u_studio.title_config import TitleConfig, infer_title_config, parse_title_cfg
+from c64u_studio.validation_report import DeploymentValidator
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -211,7 +211,7 @@ def test_easyflash_save_bank_and_c64u_studio_branding():
     assert save_chips[0].size == BANK_HALF_SIZE
     assert save_chips[0].data == b"\xff" * BANK_HALF_SIZE
 
-    from c64u_bridge.c64_studio import C64StudioApp, C64UStudioApp
+    from c64u_studio.c64_studio import C64StudioApp, C64UStudioApp
 
     assert C64UStudioApp is C64StudioApp
     assert any(b.key == "shift+f7" and b.action == "compile_crt" for b in C64UStudioApp.BINDINGS)

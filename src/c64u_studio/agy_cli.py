@@ -6,7 +6,7 @@ Supports:
 - Automatic discovery of Antigravity CLI (`agy`) and Claude Code CLI (`claude`)
   across PATH and standard OS install roots.
 - Guided & automated installation via official install scripts.
-- One-click `c64u-bridge` MCP server registration with `agy mcp add` or `claude mcp add`.
+- One-click `c64u-studio` MCP server registration with `agy mcp add` or `claude mcp add`.
 - Multi-language C64 prompt orchestration (6502 KickAssembler, C/Oscar64/CC65, Python-to-6502)
   with live line streaming, multi-turn `--continue`, and fenced code block extraction.
 """
@@ -637,7 +637,7 @@ class AgyCliConnector:
         if global_mcp_file.is_file():
             try:
                 mcp_txt = global_mcp_file.read_text(encoding="utf-8", errors="ignore")
-                mcp_linked = "c64u-bridge" in mcp_txt or "c64u-mcp" in mcp_txt
+                mcp_linked = "c64u-studio" in mcp_txt or "c64u-mcp" in mcp_txt
             except Exception:
                 pass
 
@@ -901,7 +901,7 @@ class AgyCliConnector:
         port: int = 80,
         provider: Optional[str] = None,
     ) -> Tuple[bool, str]:
-        """Register the `c64u-bridge` MCP server with the selected CLI (`agy` or `claude`)."""
+        """Register the `c64u-studio` MCP server with the selected CLI (`agy` or `claude`)."""
         prov = normalize_provider(provider or self.provider)
         disp_name = provider_display_name(prov)
         bin_path = self.find_binary(provider=prov)
@@ -913,9 +913,9 @@ class AgyCliConnector:
         )
         # Remove any stale entry quietly first so `add` cleanly updates
         rm_cmds = (
-            [[str(bin_path), "mcp", "remove", "-s", "user", "c64u-bridge"], [str(bin_path), "mcp", "remove", "c64u-bridge"]]
+            [[str(bin_path), "mcp", "remove", "-s", "user", "c64u-studio"], [str(bin_path), "mcp", "remove", "c64u-studio"]]
             if prov == "claude"
-            else [[str(bin_path), "mcp", "remove", "c64u-bridge"]]
+            else [[str(bin_path), "mcp", "remove", "c64u-studio"]]
         )
         for rm_cmd in rm_cmds:
             try:
@@ -949,15 +949,15 @@ class AgyCliConnector:
                 "add",
                 *scope_flags,
                 *env_flags,
-                "c64u-bridge",
+                "c64u-studio",
                 "--",
                 str(venv_py),
                 "-m",
-                "c64u_bridge",
+                "c64u_studio",
                 "mcp",
             ]
         elif venv_mcp.is_file():
-            cmd = [str(bin_path), "mcp", "add", *scope_flags, *env_flags, "c64u-bridge", "--", str(venv_mcp)]
+            cmd = [str(bin_path), "mcp", "add", *scope_flags, *env_flags, "c64u-studio", "--", str(venv_mcp)]
         else:
             py_exe = shutil.which("python") or "python"
             cmd = [
@@ -966,11 +966,11 @@ class AgyCliConnector:
                 "add",
                 *scope_flags,
                 *env_flags,
-                "c64u-bridge",
+                "c64u-studio",
                 "--",
                 py_exe,
                 "-m",
-                "c64u_bridge",
+                "c64u_studio",
                 "mcp",
             ]
 
@@ -986,7 +986,7 @@ class AgyCliConnector:
             out = ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
             self.detect_cli(provider=prov)
             if res.returncode == 0:
-                return True, out or f"Linked `c64u-bridge` MCP server to {disp_name}."
+                return True, out or f"Linked `c64u-studio` MCP server to {disp_name}."
             return False, out or f"`{prov} mcp add` exited with code {res.returncode}"
         except Exception as exc:
             return False, f"Failed to register MCP server with {prov}: {exc}"

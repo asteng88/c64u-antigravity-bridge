@@ -5,11 +5,11 @@ import zipfile
 from pathlib import Path
 from unittest.mock import Mock
 
-from c64u_bridge.crt import CRT_SIGNATURE, read_crt
-from c64u_bridge.d64 import read_d64
-from c64u_bridge.release_packager import package_release
-from c64u_bridge.server import MCPServerHandler, create_tool_definitions
-from c64u_bridge.symbols import (
+from c64u_studio.crt import CRT_SIGNATURE, read_crt
+from c64u_studio.d64 import read_d64
+from c64u_studio.release_packager import package_release
+from c64u_studio.server import MCPServerHandler, create_tool_definitions
+from c64u_studio.symbols import (
     export_kickass_symbols,
     export_vice_symbols,
     filter_symbols,
@@ -17,7 +17,7 @@ from c64u_bridge.symbols import (
     load_symbols_for_project,
     parse_symbol_text,
 )
-from c64u_bridge.title_config import TitleConfig, parse_title_cfg
+from c64u_studio.title_config import TitleConfig, parse_title_cfg
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent

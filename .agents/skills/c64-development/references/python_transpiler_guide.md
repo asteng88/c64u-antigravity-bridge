@@ -1,6 +1,6 @@
 # Python to MOS 6502 Transpiler Developer Reference
 
-The `c64u-bridge` includes a dedicated AST transpiler (`c64u_bridge.transpiler`) that translates structured Python code into optimized KickAssembler / ACME 6502 assembly, with full BASIC bootstrap (`BasicUpstart2(start)`) and direct hardware memory access.
+The `c64u-studio` includes a dedicated AST transpiler (`c64u_studio.transpiler`) that translates structured Python code into optimized KickAssembler / ACME 6502 assembly, with full BASIC bootstrap (`BasicUpstart2(start)`) and direct hardware memory access.
 
 ---
 

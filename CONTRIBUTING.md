@@ -1,6 +1,6 @@
-# Contributing to C64U Antigravity Bridge
+# Contributing to C64U Studio
 
-Thank you for your interest in contributing to the **C64U Antigravity Bridge**! This project connects Google Antigravity and AI coding agents directly to physical Commodore 64 Ultimate and Ultimate 64 hardware via MCP, REST, and direct DMA.
+Thank you for your interest in contributing to the **C64U Studio**! This project connects Google Antigravity and AI coding agents directly to physical Commodore 64 Ultimate and Ultimate 64 hardware via MCP, REST, and direct DMA.
 
 Whether you are testing hardware compatibility, submitting bug reports, adding assembler integrations, or expanding Python-to-6502 transpiler intrinsics, your contributions are welcome.
 
@@ -39,8 +39,8 @@ Please use the provided [GitHub Bug Report Template](.github/ISSUE_TEMPLATE/bug_
 
 1. **Clone the repository**:
    ```bash
-   git clone https://github.com/asteng88/c64u-antigravity-bridge.git
-   cd c64u-antigravity-bridge
+   git clone https://github.com/asteng88/c64u-studio.git
+   cd c64u-studio
    ```
 
 2. **Set up the virtual environment**:

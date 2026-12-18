@@ -2,7 +2,7 @@
 .SYNOPSIS
     One-command standalone bootstrap installer for C64U Studio on Windows.
 .EXAMPLE
-    irm https://raw.githubusercontent.com/asteng88/c64u-antigravity-bridge/main/install.ps1 | iex
+    irm https://raw.githubusercontent.com/asteng88/c64u-studio/main/install.ps1 | iex
 #>
 param(
     [Parameter(ValueFromRemainingArguments = $true)]
@@ -10,7 +10,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$RawInstallerUrl = "https://raw.githubusercontent.com/asteng88/c64u-antigravity-bridge/main/install_c64u_studio.py"
+$RawInstallerUrl = "https://raw.githubusercontent.com/asteng88/c64u-studio/main/install_c64u_studio.py"
 
 $PyCmd = Get-Command python -ErrorAction SilentlyContinue
 if (-not $PyCmd) {

@@ -16,18 +16,18 @@ export PYTHONPATH="${EXTRA_PYPATH}${PYTHONPATH:+:$PYTHONPATH}"
 # 1. Prefer Linux/macOS virtual environment (.venv-linux or .venv)
 for VENV_DIR in "$SCRIPT_DIR/.venv-linux" "$SCRIPT_DIR/.venv"; do
     if [ -x "$VENV_DIR/bin/python" ]; then
-        exec "$VENV_DIR/bin/python" -m c64u_bridge "$@"
+        exec "$VENV_DIR/bin/python" -m c64u_studio "$@"
     fi
 done
 
 # 2. Fallback to uv
 if command -v uv >/dev/null 2>&1; then
-    exec uv run python -m c64u_bridge "$@"
+    exec uv run python -m c64u_studio "$@"
 fi
 
 # 3. Fallback to system python3
 if command -v python3 >/dev/null 2>&1; then
-    exec python3 -m c64u_bridge "$@"
+    exec python3 -m c64u_studio "$@"
 fi
 
 echo "[C64U Studio] ERROR: python3 was not found. Install Python 3.10+ and python3-tkinter." >&2

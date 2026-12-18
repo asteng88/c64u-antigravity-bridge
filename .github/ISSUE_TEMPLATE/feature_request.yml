@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Have an idea for improving C64 development with AI agents or new C64U bridge capabilities? Let us know below!
+        Have an idea for improving C64 development with AI agents or new C64U Studio capabilities? Let us know below!
 
   - type: textarea
     id: problem

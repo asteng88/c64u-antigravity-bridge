@@ -15,8 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from c64u_bridge.c64_studio import C64StudioApp
-from c64u_bridge.github_sync import (
+from c64u_studio.c64_studio import C64StudioApp
+from c64u_studio.github_sync import (
     GitFileChange,
     GitHubSyncManager,
     find_studio_root,
@@ -229,7 +229,7 @@ def test_github_sync_protects_studio_repo_and_isolates_user_programs(tmp_path: P
     assert studio_root is not None
     assert is_studio_repo_root(studio_root) is True
     assert is_studio_protected_folder(studio_root) is True
-    assert is_studio_protected_folder(studio_root / "src" / "c64u_bridge") is True
+    assert is_studio_protected_folder(studio_root / "src" / "c64u_studio") is True
     assert is_studio_protected_folder(studio_root / "tests") is True
     assert is_studio_protected_folder(studio_root / "game_dev") is True
 
@@ -255,9 +255,9 @@ def test_github_sync_protects_studio_repo_and_isolates_user_programs(tmp_path: P
     #    - Enclosing Studio .git MUST be ignored
     #    - User game MUST be allowed to init its own independent .git and push only its files
     fake_studio = tmp_path / "fake_c64u_studio"
-    (fake_studio / "src" / "c64u_bridge").mkdir(parents=True)
-    (fake_studio / "src" / "c64u_bridge" / "c64_studio.py").write_text("# studio\n", encoding="utf-8")
-    (fake_studio / "pyproject.toml").write_text('[project]\nname = "c64u-bridge"\n', encoding="utf-8")
+    (fake_studio / "src" / "c64u_studio").mkdir(parents=True)
+    (fake_studio / "src" / "c64u_studio" / "c64_studio.py").write_text("# studio\n", encoding="utf-8")
+    (fake_studio / "pyproject.toml").write_text('[project]\nname = "c64u-studio"\n', encoding="utf-8")
     subprocess.run(["git", "init", "-b", "main"], cwd=fake_studio, check=True, capture_output=True)
     subprocess.run(["git", "config", "user.name", "Studio Dev"], cwd=fake_studio, check=True)
     subprocess.run(["git", "config", "user.email", "studio@local"], cwd=fake_studio, check=True)

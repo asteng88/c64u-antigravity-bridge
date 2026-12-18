@@ -2,10 +2,10 @@
 
 Standalone build tools for C64 game development. Each one is a plain Python
 script (no dependencies beyond the standard library, plus Java for
-KickAssembler). The studio (`c64u-bridge tui`) runs them for you: load a definition
+KickAssembler). The studio (`c64u-studio tui`) runs them for you: load a definition
 file and press `F7`, or start a new one from its **40 GAME DEV** menu. They are
-registered in `src/c64u_bridge/gamedev.py`, and the starter files are in
-`src/c64u_bridge/project.py`.
+registered in `src/c64u_studio/gamedev.py`, and the starter files are in
+`src/c64u_studio/project.py`.
 
 Tools read a *definition file* that holds the game's own content, and write
 their outputs next to it. Content lives with the game in `game_dev/<game>/`;
@@ -37,7 +37,7 @@ with `--help`.
    argument and write outputs next to it.
 2. Print `wrote <filename>` for each file produced. The studio opens `.html`
    review pages and remembers `.sid` files for **PLAY SID**.
-3. Register it in `GAME_TOOLS` in `src/c64u_bridge/gamedev.py`, add a menu
+3. Register it in `GAME_TOOLS` in `src/c64u_studio/gamedev.py`, add a menu
    button in `tui.py`, and add a test in `tests/test_gamedev.py`.
 
 ## Before you ship a game

@@ -1,6 +1,6 @@
 """
 Retro Commodore 64 Themes, Bundled Bitmap Font Registration,
-and Attribution Credits for the C64U Antigravity Bridge Lookalike Studio.
+and Attribution Credits for the C64U Studio Lookalike Studio.
 
 Font Attribution & Credits:
 ---------------------------
@@ -9,7 +9,7 @@ Font Attribution & Credits:
   (<https://www.kreativekorp.com/software/fonts/c64/>) and is distributed free of
   charge under the **Kreative Software Relay Fonts Free Use License version 1.2f**.
 - The license notice (`LICENSE-Kreative-FreeUse-1.2f.txt`) is included verbatim
-  in `src/c64u_bridge/assets/fonts/`.
+  in `src/c64u_studio/assets/fonts/`.
 - Font files and notices were sourced from the **Faerie** project's bundled-font
   collection (<https://github.com/KiwiGeek/Faerie/tree/master/src/Faerie.Terminal.Avalonia/Assets/Fonts>)
   and shared with the sister **BackMeUpScotty** retro utility project.
@@ -33,7 +33,7 @@ except ImportError:  # pragma: no cover
 
 def _resolve_assets_dir() -> Path:
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
-        meipass_assets = Path(getattr(sys, "_MEIPASS")) / "c64u_bridge" / "assets"
+        meipass_assets = Path(getattr(sys, "_MEIPASS")) / "c64u_studio" / "assets"
         if meipass_assets.is_dir():
             return meipass_assets
     return Path(__file__).resolve().parent / "assets"
@@ -50,7 +50,7 @@ _FONTS_REGISTERED = False
 
 
 def get_asset_path(*parts: str) -> Path:
-    """Return the absolute path to a bundled asset inside `src/c64u_bridge/assets`."""
+    """Return the absolute path to a bundled asset inside `src/c64u_studio/assets`."""
     return ASSETS_DIR.joinpath(*parts)
 
 
@@ -174,7 +174,7 @@ FONT_CREDITS_TEXT = (
     "   • Created & Produced by: Kreative Korporation / Kreative Software\n"
     "     (Rebecca G. Bettencourt) — https://www.kreativekorp.com/software/fonts/c64/\n"
     "   • License: Kreative Software Relay Fonts Free Use License v1.2f\n"
-    "     (Included verbatim at src/c64u_bridge/assets/fonts/LICENSE-Kreative-FreeUse-1.2f.txt)\n"
+    "     (Included verbatim at src/c64u_studio/assets/fonts/LICENSE-Kreative-FreeUse-1.2f.txt)\n"
     "   • Sourced via: The Faerie Project bundled font collection\n"
     "     (https://github.com/KiwiGeek/Faerie) & BackMeUpScotty.\n\n"
     "2. COMMODORE 64 ULTIMATE / ULTIMATE-64 HARDWARE & REST API:\n"

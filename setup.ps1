@@ -1,4 +1,4 @@
-# C64U Antigravity Bridge - Setup PowerShell Script
+# C64U Studio - Setup PowerShell Script
 $ErrorActionPreference = "Stop"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
@@ -9,9 +9,9 @@ $UvCmd = Get-Command uv -ErrorAction SilentlyContinue
 $VenvPython = Join-Path $ScriptDir ".venv\Scripts\python.exe"
 
 if ($UvCmd) {
-    & uv run python "$ScriptDir\setup_bridge.py" @args
+    & uv run python "$ScriptDir\setup_studio.py" @args
 } elseif (Test-Path $VenvPython) {
-    & $VenvPython "$ScriptDir\setup_bridge.py" @args
+    & $VenvPython "$ScriptDir\setup_studio.py" @args
 } else {
-    & python "$ScriptDir\setup_bridge.py" @args
+    & python "$ScriptDir\setup_studio.py" @args
 }

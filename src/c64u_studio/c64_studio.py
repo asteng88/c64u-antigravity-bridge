@@ -65,7 +65,7 @@ from .validation_report import DeploymentValidationReport, DeploymentValidator
 
 
 def _tui_attr(name: str, default):
-    tui_mod = sys.modules.get("c64u_bridge.tui")
+    tui_mod = sys.modules.get("c64u_studio.tui")
     if tui_mod is not None and hasattr(tui_mod, name):
         return getattr(tui_mod, name)
     return default
@@ -281,7 +281,7 @@ NEW_SID_TEMPLATE = """// =======================================================
 // C64U STUDIO — MOS 6581 / 8580 PSID V2 MUSIC DRIVER (.SID)
 // Press F7 to Compile & Test .SID, or F5 to Compile & Send to C64U SID Player
 // ============================================================================
-// C64U_SID_METADATA: {"magic": "PSID", "version": 2, "data_offset": 124, "load_address": 4096, "init_address": 4096, "play_address": 4099, "songs": 1, "start_song": 1, "speed": 0, "name": "C64 STUDIO SID", "author": "C64U BRIDGE", "released": "2026", "flags": 20, "embedded_load_address": true}
+// C64U_SID_METADATA: {"magic": "PSID", "version": 2, "data_offset": 124, "load_address": 4096, "init_address": 4096, "play_address": 4099, "songs": 1, "start_song": 1, "speed": 0, "name": "C64 STUDIO SID", "author": "C64U STUDIO", "released": "2026", "flags": 20, "embedded_load_address": true}
 
 .const SID_LOAD         = $1000
 .const SID_INIT         = $1000
@@ -912,7 +912,7 @@ class KickAssUpdateModal:
             "────────────────────────────────────────────────────────────────────\n"
             "• Decompiler Note   : KickAssembler (KickAss.jar) is a 6502 macro assembler\n"
             "  only and does not include a built-in disassembler/decompiler class.\n"
-            "  C64-BRIDGE uses its built-in multi-pass 6502 Reverse Decompiler to emit\n"
+            "  C64U-STUDIO uses its built-in multi-pass 6502 Reverse Decompiler to emit\n"
             "  100% compatible KickAssembler v5.x syntax with educational hardware comments.\n"
             "────────────────────────────────────────────────────────────────────\n"
             f"{prompt_line}"
@@ -1020,7 +1020,7 @@ class AgySetupModal:
     Interactive C64 Studio Setup & Walkthrough Modal for AI CLIs (`agy` & `claude`).
     Auto-detects both `agy` and `claude`, lets the user choose their active AI CLI,
     provides copyable install commands OR 1-click auto-download/install,
-    assists with first-run authentication, and links the `c64u-bridge` MCP server.
+    assists with first-run authentication, and links the `c64u-studio` MCP server.
     """
 
     def __init__(
@@ -1048,7 +1048,7 @@ class AgySetupModal:
             else "✗ NOT DETECTED ON PATH OR STANDARD INSTALL FOLDERS"
         )
         step3_state = (
-            "✓ LINKED (`c64u-bridge` MCP active for hardware DMA & screen inspection)"
+            "✓ LINKED (`c64u-studio` MCP active for hardware DMA & screen inspection)"
             if s.mcp_configured
             else "○ NOT YET LINKED (Click 'LINK C64U MCP' below for 1-click setup)"
         )
@@ -1079,9 +1079,9 @@ class AgySetupModal:
                 "STEP 2 — SIGN IN / AUTHENTICATE (FIRST RUN ONLY)",
                 auth_guide,
                 "────────────────────────────────────────────────────────────────────────────",
-                "STEP 3 — CONNECT C64U HARDWARE BRIDGE MCP SERVER",
+                "STEP 3 — CONNECT C64U STUDIO MCP SERVER",
                 f"  Status  : {step3_state}",
-                f"  Guide   : Linking `c64u-bridge` lets {disp} compile ASM/C/Python, push",
+                f"  Guide   : Linking `c64u-studio` lets {disp} compile ASM/C/Python, push",
                 "            via DMA to your C64U, and inspect Screen RAM automatically!",
             ]
         )
@@ -3143,7 +3143,7 @@ class C64StudioApp:
         if os.name == "nt":
             try:
                 ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-                    "RetroSoft.C64UBridge.LookalikeStudio.1"
+                    "Station88Retro.C64UStudio.1"
                 )
             except Exception:
                 pass
@@ -4427,7 +4427,7 @@ class C64StudioApp:
         for bid, btxt, bicon, bcmd in (
             ("hw-dump", "INSPECT SCREEN ($0400) [⇧F6]", "monitor", self.action_dump_screen),
             ("hw-validate", "VALIDATION REPORT [⇧F11]", "check", self.action_validation_report),
-            ("hw-ping", "PING C64U BRIDGE [F4]", "refresh", self.action_refresh_connection),
+            ("hw-ping", "PING C64U STUDIO [F4]", "refresh", self.action_refresh_connection),
         ):
             b = StudioButton(
                 self.hw_diag_row,
@@ -5810,7 +5810,7 @@ class C64StudioApp:
         for bid, btxt, bcmd in (
             ("hw-dump", "INSPECT SCREEN ($0400) [⇧F6]", self.action_dump_screen),
             ("hw-validate", "VALIDATION REPORT [⇧F11]", self.action_validation_report),
-            ("hw-ping", "PING C64U BRIDGE [F4]", self.action_refresh_connection),
+            ("hw-ping", "PING C64U STUDIO [F4]", self.action_refresh_connection),
         ):
             b = tk.Button(self.hw_diag_row, text=btxt, command=bcmd, relief=tk.FLAT, padx=10, pady=4, cursor="hand2")
             b.pack(side=tk.LEFT, padx=(0, 8))
@@ -6421,8 +6421,8 @@ class C64StudioApp:
         self.studio_frame.pack(fill=tk.BOTH, expand=True)
         self._draw_border_and_divider()
         self._draw_bottom_deck()
-        self._write_log('**** COMMODORE 64 BASIC V2 ****  //  LOAD "C64-BRIDGE",8,1  //  READY.')
-        self._write_log(f"Bridge Target: http://{self.client.host}:{self.client.port}")
+        self._write_log('**** COMMODORE 64 BASIC V2 ****  //  LOAD "C64U-STUDIO",8,1  //  READY.')
+        self._write_log(f"C64U Target: http://{self.client.host}:{self.client.port}")
         self._write_log("Font Credit: 'Pet Me 64' by Kreative Korporation / Kreative Software (Free Use License 1.2f).")
         self._write_log("F3 loads a file, 40 GAME DEV starts something new. Then F7 builds it and F5 runs it.")
         if not self.agy_chat_text.get("1.0", "end-1c").strip():
@@ -8795,7 +8795,7 @@ class C64StudioApp:
     # -----------------------------------------------------------------------
 
     def check_bridge_status(self, notify_user: bool = False) -> None:
-        """Poll C64U bridge hardware reachability in a background thread."""
+        """Poll C64U hardware reachability in a background thread."""
         t = THEMES[self.current_theme]
         if self.root.winfo_exists():
             if self.is_modern_ui():
@@ -11473,14 +11473,14 @@ class C64StudioApp:
             dlg,
             title="C64U Studio — Reference Guide & Font Credits"
             if ms.is_modern
-            else "C64-BRIDGE STUDIO // REFERENCE GUIDE & FONT CREDITS",
+            else "C64U-STUDIO STUDIO // REFERENCE GUIDE & FONT CREDITS",
             geometry="920x640",
         )
 
         ms.header(
             dlg,
             modern_title="Reference Guide & Keyboard Shortcuts",
-            retro_title="[ C64-BRIDGE 6502 ASM STUDIO — REFERENCE GUIDE & CREDITS ]",
+            retro_title="[ C64U-STUDIO 6502 ASM STUDIO — REFERENCE GUIDE & CREDITS ]",
             badge="GUIDE",
             badge_style="info-subtle",
             retro_fg_key="accent",
@@ -13148,7 +13148,7 @@ def _dispatch_run_script(raw_args: list[str]) -> Optional[int]:
 
 
 def main(argv: Optional[list[str]] = None) -> None:
-    """Primary hub entry point for C64 Studio (`c64-studio`, `c64u-studio`, `c64u`, `c64u-bridge`)."""
+    """Primary hub entry point for C64 Studio (`c64-studio`, `c64u-studio`, `c64u`, `c64u-studio`)."""
     raw_args = list(sys.argv[1:] if argv is None else argv)
     if raw_args and raw_args[0] == "--run-script":
         raise SystemExit(_dispatch_run_script(raw_args))

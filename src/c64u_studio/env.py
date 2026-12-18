@@ -1,5 +1,5 @@
 """
-Environment & Configuration Loader for C64U Bridge
+Environment & Configuration Loader for C64U Studio
 Loads .env variables and discovers local toolchain binaries automatically.
 """
 
@@ -30,7 +30,7 @@ def get_studio_settings_path() -> Path:
     override = os.getenv("C64U_STUDIO_SETTINGS")
     if override and override.strip():
         return Path(override.strip()).expanduser()
-    return Path.home() / ".config" / "c64u-bridge" / "studio_settings.json"
+    return Path.home() / ".config" / "c64u-studio" / "studio_settings.json"
 
 
 def load_studio_settings(settings_path: Optional[Path] = None) -> Dict[str, Any]:

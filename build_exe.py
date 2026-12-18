@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent
-ASSETS_DIR = REPO_ROOT / "src" / "c64u_bridge" / "assets"
+ASSETS_DIR = REPO_ROOT / "src" / "c64u_studio" / "assets"
 ICONS_DIR = REPO_ROOT / "icons"
 SCREENSHOTS_MANUAL_DIR = REPO_ROOT / "screenshots" / "manual"
 USER_MANUAL_FILE = REPO_ROOT / "USER_MANUAL.md"
@@ -85,7 +85,7 @@ def build_studio(py_exe: str, dist_root: Path) -> None:
     entry = WORK_ROOT / "c64_studio_entry.py"
     entry.write_text(
         "import multiprocessing\n"
-        "from c64u_bridge.c64_studio import main\n"
+        "from c64u_studio.c64_studio import main\n"
         "if __name__ == '__main__':\n"
         "    multiprocessing.freeze_support()\n"
         "    main()\n",
@@ -114,13 +114,13 @@ def build_studio(py_exe: str, dist_root: Path) -> None:
         "--paths",
         str(REPO_ROOT / "src"),
         "--collect-submodules",
-        "c64u_bridge",
+        "c64u_studio",
         "--collect-submodules",
         "pyftpdlib",
         "--collect-all",
         "modernttk",
         "--add-data",
-        f"{ASSETS_DIR}{sep}c64u_bridge/assets",
+        f"{ASSETS_DIR}{sep}c64u_studio/assets",
     ]
     if SIBLING_MODERNTTK.is_dir():
         cmd.extend(["--paths", str(SIBLING_MODERNTTK)])
@@ -167,7 +167,7 @@ def build_setup(py_exe: str, app_dist_dir: Path) -> None:
         cmd.extend(["--icon", str(SETUP_ICO)])
     elif IS_MAC and STUDIO_ICNS.is_file():
         cmd.extend(["--icon", str(STUDIO_ICNS)])
-    cmd.append(str(REPO_ROOT / "setup_bridge.py"))
+    cmd.append(str(REPO_ROOT / "setup_studio.py"))
 
     _run(cmd)
 

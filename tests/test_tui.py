@@ -3,7 +3,7 @@ import time
 import tkinter as tk
 import pytest
 from pathlib import Path
-from c64u_bridge.tui import (
+from c64u_studio.tui import (
     C64PythonToAsmApp,
     FilteredDirectoryTree,
     OpenFileModal,
@@ -12,14 +12,14 @@ from c64u_bridge.tui import (
     DecompileScopeModal,
     KickAssUpdateModal,
 )
-from c64u_bridge.themes import (
+from c64u_studio.themes import (
     THEMES,
     FONT_CREDITS_TEXT,
     register_embedded_fonts,
     get_asset_path,
 )
-from c64u_bridge.d64 import create_d64, read_d64
-from c64u_bridge.project import create_definition
+from c64u_studio.d64 import create_d64, read_d64
+from c64u_studio.project import create_definition
 
 
 @pytest.fixture(scope="module")
@@ -451,7 +451,7 @@ def test_decompile_scope_modal_and_tap_flow(tk_app, tmp_path):
 
 def test_kickass_update_modal_ui(tk_app):
     """Verify KickAssUpdateModal renders version status and handles user response."""
-    from c64u_bridge.compiler import KickAssVersionStatus
+    from c64u_studio.compiler import KickAssVersionStatus
 
     app = tk_app
     app.set_ai_provider("agy", detect=False, persist=False)
@@ -554,11 +554,11 @@ def test_loading_a_definition_shows_it_without_transpiling(tk_app, tmp_path):
 
 
 def test_f7_saves_the_edit_and_runs_the_right_tool(tk_app, tmp_path, monkeypatch):
-    from c64u_bridge.tui import UnsavedChangesModal
+    from c64u_studio.tui import UnsavedChangesModal
 
     app = tk_app
     app.set_ai_provider("agy", detect=False, persist=False)
-    monkeypatch.setattr("c64u_bridge.tui.webbrowser.open", lambda *_: True)
+    monkeypatch.setattr("c64u_studio.tui.webbrowser.open", lambda *_: True)
     level = tmp_path / "lv.py"
     create_definition("levels", level)
     app.load_project_file(level)
@@ -576,7 +576,7 @@ def test_f7_saves_the_edit_and_runs_the_right_tool(tk_app, tmp_path, monkeypatch
 def test_new_game_builds_and_runs_from_its_build_py(tk_app, tmp_path, monkeypatch):
     app = tk_app
     app.set_ai_provider("agy", detect=False, persist=False)
-    monkeypatch.setattr("c64u_bridge.tui.default_target_dir", lambda: tmp_path)
+    monkeypatch.setattr("c64u_studio.tui.default_target_dir", lambda: tmp_path)
     ran = []
     monkeypatch.setattr(app.client, "run_prg", lambda p: ran.append(p))
 
@@ -602,8 +602,8 @@ def test_new_game_builds_and_runs_from_its_build_py(tk_app, tmp_path, monkeypatc
 def test_new_definition_joins_the_game_it_is_created_in(tk_app, tmp_path, monkeypatch):
     app = tk_app
     app.set_ai_provider("agy", detect=False, persist=False)
-    monkeypatch.setattr("c64u_bridge.tui.default_target_dir", lambda: tmp_path)
-    monkeypatch.setattr("c64u_bridge.tui.webbrowser.open", lambda *_: True)
+    monkeypatch.setattr("c64u_studio.tui.default_target_dir", lambda: tmp_path)
+    monkeypatch.setattr("c64u_studio.tui.webbrowser.open", lambda *_: True)
     app._create_game("Pad")
     folder = tmp_path / "pad"
     app._create_definition("sprites", folder / "sprites" / "bank.py")
@@ -644,7 +644,7 @@ def test_save_writes_what_is_loaded_and_asks_when_untitled(tk_app, tmp_path, mon
 
     app.action_new_asm_template()
     named = tmp_path / "fresh.asm"
-    monkeypatch.setattr("c64u_bridge.tui.filedialog.asksaveasfilename", lambda **_: str(named))
+    monkeypatch.setattr("c64u_studio.tui.filedialog.asksaveasfilename", lambda **_: str(named))
     app.action_save_file()
     assert app.loaded_file == named and "BasicUpstart2" in named.read_text(encoding="utf-8")
 
@@ -669,14 +669,14 @@ def test_a_failed_dma_run_reports_its_error(tk_app, tmp_path, monkeypatch):
 def test_hub_launcher_and_sprite_studio_integration(tk_app, monkeypatch):
     """Verify C64 Studio acts as the default platform hub and launches Sprite Studio & Validation Reports."""
     from unittest.mock import patch
-    from c64u_bridge import cli
+    from c64u_studio import cli
 
     app = tk_app
     app.set_ai_provider("agy", detect=False, persist=False)
     assert "btn-sprite-studio" in app.menu_buttons
     assert "btn-validation-rep" in app.menu_buttons
 
-    from c64u_bridge.sprite_studio_window import SpriteStudioWindow
+    from c64u_studio.sprite_studio_window import SpriteStudioWindow
 
     app.action_open_sprite_studio()
     app.root.update_idletasks()
@@ -684,23 +684,23 @@ def test_hub_launcher_and_sprite_studio_integration(tk_app, monkeypatch):
     assert app._sprite_studio_window.win is not None and app._sprite_studio_window.win.winfo_exists()
     app._sprite_studio_window.close()
 
-    with patch("c64u_bridge.c64_studio.main") as mock_studio_main:
+    with patch("c64u_studio.c64_studio.main") as mock_studio_main:
         cli.main([])
         mock_studio_main.assert_called_once_with([])
 
     for alias in ("c64-studio", "studio", "tui"):
-        with patch("c64u_bridge.c64_studio.main") as mock_alias_main:
+        with patch("c64u_studio.c64_studio.main") as mock_alias_main:
             cli.main([alias, "--no-boot"])
             mock_alias_main.assert_called_once_with(["--no-boot"])
 
-    with patch("c64u_bridge.server.run_stdio_server") as mock_mcp:
+    with patch("c64u_studio.server.run_stdio_server") as mock_mcp:
         cli.main(["mcp"])
         mock_mcp.assert_called_once()
 
 
 def test_c64_studio_rename_and_multi_language_ide_modes(tk_app, tmp_path, monkeypatch):
     """Verify C64 Studio rename, tui.py backwards compatibility, and ASM / C / Python IDE modes."""
-    from c64u_bridge import c64_studio, tui
+    from c64u_studio import c64_studio, tui
 
     assert c64_studio.C64StudioApp is tui.C64StudioApp
     assert tui.C64PythonToAsmApp is c64_studio.C64StudioApp
@@ -749,7 +749,7 @@ def test_agy_cli_connector_detection_install_mcp_and_prompt(tmp_path):
     """Verify AgyCliConnector auto-detection, installer, MCP registration, and code block extraction."""
     import io
     from unittest.mock import MagicMock, patch
-    from c64u_bridge.agy_cli import (
+    from c64u_studio.agy_cli import (
         AgyCliConnector,
         build_c64_prompt,
         classify_code_block,
@@ -803,7 +803,7 @@ def test_agy_cli_connector_detection_install_mcp_and_prompt(tmp_path):
     with patch("subprocess.run") as mock_run:
         mock_run.side_effect = [
             MagicMock(returncode=0, stdout="1.5.2\n", stderr=""),
-            MagicMock(returncode=0, stdout="c64u-bridge: connected\n", stderr=""),
+            MagicMock(returncode=0, stdout="c64u-studio: connected\n", stderr=""),
         ]
         st_ok = conn_ok.detect_cli()
         assert st_ok.installed is True
@@ -811,10 +811,10 @@ def test_agy_cli_connector_detection_install_mcp_and_prompt(tmp_path):
         assert st_ok.mcp_configured is True
 
     with patch("subprocess.run") as mock_mcp_run:
-        mock_mcp_run.return_value = MagicMock(returncode=0, stdout="Added stdio MCP server c64u-bridge", stderr="")
+        mock_mcp_run.return_value = MagicMock(returncode=0, stdout="Added stdio MCP server c64u-studio", stderr="")
         ok, msg = conn_ok.register_c64u_mcp(host="192.168.1.64", port=80)
         assert ok is True
-        assert "c64u-bridge" in msg
+        assert "c64u-studio" in msg
 
     fake_stdout = io.StringIO(
         "Generating KickAssembler routine...\n"
@@ -849,8 +849,8 @@ def test_agy_cli_connector_detection_install_mcp_and_prompt(tmp_path):
 def test_c64_studio_agy_setup_modal_and_prompt_workflow(tk_app, tmp_path):
     """Verify AgySetupModal walkthrough and live Antigravity CLI prompting inside C64 Studio."""
     from unittest.mock import patch
-    from c64u_bridge.agy_cli import AgyPromptResult, AgyStatus, ExtractedCodeBlock
-    from c64u_bridge.c64_studio import AgySetupModal
+    from c64u_studio.agy_cli import AgyPromptResult, AgyStatus, ExtractedCodeBlock
+    from c64u_studio.c64_studio import AgySetupModal
 
     app = tk_app
     app.set_ai_provider("agy", detect=False, persist=False)
@@ -958,7 +958,7 @@ def test_agy_cli_stream_json_and_headless_permission_detection(tmp_path):
     import io
     import json
     from unittest.mock import MagicMock, patch
-    from c64u_bridge.agy_cli import (
+    from c64u_studio.agy_cli import (
         AgyCliConnector,
         build_c64_prompt,
         extract_streaming_code_preview,
@@ -1083,8 +1083,8 @@ def test_agy_cli_stream_json_and_headless_permission_detection(tmp_path):
 def test_c64_studio_live_streaming_and_external_cli_sync(tk_app, tmp_path, monkeypatch):
     """Verify live editor preview during token streaming and external CLI file/MCP sync into C64 Studio."""
     from unittest.mock import patch
-    from c64u_bridge.agy_cli import AgyPromptResult, AgyStatus, ExtractedCodeBlock
-    from c64u_bridge.server import emit_studio_bridge_event
+    from c64u_studio.agy_cli import AgyPromptResult, AgyStatus, ExtractedCodeBlock
+    from c64u_studio.server import emit_studio_bridge_event
 
     app = tk_app
     app.set_ai_provider("agy", detect=False, persist=False)
@@ -1197,7 +1197,7 @@ def test_c64_studio_live_streaming_and_external_cli_sync(tk_app, tmp_path, monke
 def test_single_screen_editor_and_asm_toggle_workflow(tk_app, tmp_path):
     """Verify the unified single-screen editor, Show ASM toggle, PY->ASM promotion, and single-editor agy_cli focus."""
     from unittest.mock import patch
-    from c64u_bridge.agy_cli import AgyPromptResult, AgyStatus, ExtractedCodeBlock
+    from c64u_studio.agy_cli import AgyPromptResult, AgyStatus, ExtractedCodeBlock
 
     app = tk_app
     app.set_ai_provider("agy", detect=False, persist=False)
@@ -1321,7 +1321,7 @@ def test_single_screen_editor_and_asm_toggle_workflow(tk_app, tmp_path):
 
 def test_collapsible_menu_drawer_labels_toggle_and_clean_badges(tk_app, tmp_path):
     """Verify the collapsible menu drawer, 1-click ribbon, ASM labels toggle, and clean AGY status pill."""
-    from c64u_bridge.agy_cli import AgyStatus
+    from c64u_studio.agy_cli import AgyStatus
 
     app = tk_app
     app.set_ai_provider("agy", detect=False, persist=False)
@@ -1384,7 +1384,7 @@ def test_collapsible_menu_drawer_labels_toggle_and_clean_badges(tk_app, tmp_path
 
 def test_new_file_and_load_file_type_filters_flow(tk_app, tmp_path):
     """Verify NewFileModal (C, Py, ASM, SID) and OpenFileModal type filters load files into the IDE code window."""
-    from c64u_bridge.tui import NEW_SID_TEMPLATE, NewFileModal, OpenFileModal
+    from c64u_studio.tui import NEW_SID_TEMPLATE, NewFileModal, OpenFileModal
 
     app = tk_app
     app.set_ai_provider("agy", detect=False, persist=False)
@@ -1450,8 +1450,8 @@ def test_new_file_and_load_file_type_filters_flow(tk_app, tmp_path):
 def test_compile_test_first_autofix_modal_and_send_to_c64u(tk_app, tmp_path, monkeypatch):
     """Verify compile-test-first flow for ASM/Py/SID, CompileErrorFixModal (Yes->AGY / No->IDE), and Send to C64U."""
     from unittest.mock import patch
-    from c64u_bridge.agy_cli import AgyPromptResult, AgyStatus, ExtractedCodeBlock
-    from c64u_bridge.tui import CompileErrorFixModal
+    from c64u_studio.agy_cli import AgyPromptResult, AgyStatus, ExtractedCodeBlock
+    from c64u_studio.tui import CompileErrorFixModal
 
     app = tk_app
     app.set_ai_provider("agy", detect=False, persist=False)
@@ -1547,15 +1547,15 @@ def test_compile_test_first_autofix_modal_and_send_to_c64u(tk_app, tmp_path, mon
 def test_game_generation_menu_and_modal(tk_app, tmp_path, monkeypatch):
     """Verify GAME GEN menu tools and GameAssetGenModal (Sprite Studio + AI Sprite/SID/Game generation)."""
     from unittest.mock import patch
-    from c64u_bridge.agy_cli import AgyPromptResult, AgyStatus, ExtractedCodeBlock
-    from c64u_bridge.tui import GameAssetGenModal
+    from c64u_studio.agy_cli import AgyPromptResult, AgyStatus, ExtractedCodeBlock
+    from c64u_studio.tui import GameAssetGenModal
 
     app = tk_app
     app.set_ai_provider("agy", detect=False, persist=False)
     assert "btn-gd-ai-gen" in app.menu_buttons
     assert "btn-gd-ai-gen" in app.menu_columns["gamedev"]
 
-    from c64u_bridge.sprite_studio_window import SpriteStudioWindow
+    from c64u_studio.sprite_studio_window import SpriteStudioWindow
 
     app.action_open_game_generator_dialog("sprites")
     app.root.update_idletasks()
@@ -1619,13 +1619,13 @@ def test_c64_studio_bat_launcher_is_portable_crlf():
     assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b""), "C64-Studio.bat must use CRLF line endings"
     text = raw.decode("ascii")
     assert "PYTHONPATH=%~dp0src" in text
-    assert "-m c64u_bridge" in text
+    assert "-m c64u_studio" in text
 
 
 def test_custom_and_manifest_build_py_directs_game_compilation(tk_app, tmp_path, monkeypatch):
     """Verify loading any build.py (custom Python script or STEPS manifest) runs build.py to direct compilation."""
-    from c64u_bridge.project import classify_file
-    from c64u_bridge.tui import CompileErrorFixModal, OpenFileModal
+    from c64u_studio.project import classify_file
+    from c64u_studio.tui import CompileErrorFixModal, OpenFileModal
 
     app = tk_app
     app.set_ai_provider("agy", detect=False, persist=False)
@@ -1697,7 +1697,7 @@ def test_custom_and_manifest_build_py_directs_game_compilation(tk_app, tmp_path,
 @pytest.mark.skipif(shutil.which("java") is None, reason="KickAssembler needs Java")
 def test_build_options_tap_hypertap_and_d64(tk_app, tmp_path):
     """Verify building .tap, Hyper.tap (.hyper.tap), .d64, .crt, per-title .cfg, and ALL from ribbon, BuildOutputModal, menu, and build.py."""
-    from c64u_bridge.tui import BuildOutputModal
+    from c64u_studio.tui import BuildOutputModal
 
     app = tk_app
     app.set_ai_provider("agy", detect=False, persist=False)
@@ -1873,8 +1873,8 @@ def test_build_tool_cli_tap_hypertap_d64_flags(tmp_path):
 def test_multi_file_tabs_agy_edits_star_indicator_and_save_prompt_before_compile(tk_app, tmp_path):
     """Verify multi-file tabs, preserving AGY edits across file loads/tab switches, '*' dirty badge, and pre-compile save prompt."""
     from unittest.mock import patch
-    from c64u_bridge.agy_cli import AgyPromptResult, AgyStatus, ExtractedCodeBlock
-    from c64u_bridge.tui import UnsavedChangesModal
+    from c64u_studio.agy_cli import AgyPromptResult, AgyStatus, ExtractedCodeBlock
+    from c64u_studio.tui import UnsavedChangesModal
 
     app = tk_app
     app.set_ai_provider("agy", detect=False, persist=False)
@@ -2053,8 +2053,8 @@ def test_multi_file_tabs_agy_edits_star_indicator_and_save_prompt_before_compile
 def test_agy_cli_model_effort_persistence_and_live_file_follow(shared_root, tmp_path, monkeypatch):
     """Verify persistent CLI model & effort options across restarts and live IDE file-following when CLI edits a file."""
     from unittest.mock import patch
-    from c64u_bridge.agy_cli import AgyPromptResult, AgyStatus
-    from c64u_bridge.tui import AgySetupModal, C64StudioApp
+    from c64u_studio.agy_cli import AgyPromptResult, AgyStatus
+    from c64u_studio.tui import AgySetupModal, C64StudioApp
 
     settings_file = tmp_path / "studio_settings.json"
     monkeypatch.setenv("C64U_STUDIO_SETTINGS", str(settings_file))
@@ -2163,7 +2163,7 @@ def test_claude_cli_detection_mcp_and_stream_json_prompt(tmp_path):
     import io
     import json
     from unittest.mock import MagicMock, patch
-    from c64u_bridge.agy_cli import AgyCliConnector
+    from c64u_studio.agy_cli import AgyCliConnector
 
     fake_claude = tmp_path / "claude.exe"
     fake_claude.write_text("fake", encoding="utf-8")
@@ -2172,7 +2172,7 @@ def test_claude_cli_detection_mcp_and_stream_json_prompt(tmp_path):
         claude_bin=str(fake_claude),
         workspace_dir=tmp_path,
     )
-    with patch("c64u_bridge.agy_cli.shutil.which", return_value=None), patch.object(
+    with patch("c64u_studio.agy_cli.shutil.which", return_value=None), patch.object(
         AgyCliConnector, "candidate_binary_paths", return_value=[]
     ):
         assert conn.find_binary("agy") is None
@@ -2185,18 +2185,18 @@ def test_claude_cli_detection_mcp_and_stream_json_prompt(tmp_path):
         if "--version" in cmd:
             res.stdout = "2.1.318 (Claude Code)"
         elif cmd[1:3] == ["mcp", "list"]:
-            res.stdout = "c64u-bridge: connected"
+            res.stdout = "c64u-studio: connected"
         elif cmd[1:3] == ["mcp", "add"]:
             assert "-s" in cmd and "user" in cmd
             assert "-e" in cmd
-            res.stdout = "Added stdio MCP server c64u-bridge"
+            res.stdout = "Added stdio MCP server c64u-studio"
         else:
             res.stdout = ""
         return res
 
-    with patch("c64u_bridge.agy_cli.shutil.which", return_value=None), patch.object(
+    with patch("c64u_studio.agy_cli.shutil.which", return_value=None), patch.object(
         AgyCliConnector, "candidate_binary_paths", return_value=[]
-    ), patch("c64u_bridge.agy_cli.subprocess.run", side_effect=_fake_run):
+    ), patch("c64u_studio.agy_cli.subprocess.run", side_effect=_fake_run):
         all_sts = conn.detect_all_clis()
         assert all_sts["agy"].installed is False
         assert all_sts["claude"].installed is True
@@ -2205,7 +2205,7 @@ def test_claude_cli_detection_mcp_and_stream_json_prompt(tmp_path):
 
         ok_mcp, mcp_msg = conn.register_c64u_mcp(host="192.168.1.64", port=80, provider="claude")
         assert ok_mcp is True
-        assert "c64u-bridge" in mcp_msg
+        assert "c64u-studio" in mcp_msg
 
     # Verify Claude stream-json parsing & Write tool handling
     written_file = tmp_path / "claude_demo.asm"
@@ -2256,7 +2256,7 @@ def test_claude_cli_detection_mcp_and_stream_json_prompt(tmp_path):
         return _FakeProc()
 
     statuses: list[str] = []
-    with patch("c64u_bridge.agy_cli.subprocess.Popen", side_effect=_fake_popen):
+    with patch("c64u_studio.agy_cli.subprocess.Popen", side_effect=_fake_popen):
         res = conn.run_prompt(
             "Cycle border color",
             language_mode="asm",
@@ -2280,11 +2280,11 @@ def test_claude_cli_detection_mcp_and_stream_json_prompt(tmp_path):
 def test_c64_studio_provider_selection_between_agy_and_claude(shared_root, tmp_path, monkeypatch):
     """Verify C64 Studio detects both agy and claude, auto-selects claude if only claude exists, and lets user switch."""
     from unittest.mock import patch
-    from c64u_bridge.agy_cli import AgyStatus
-    from c64u_bridge.tui import AgySetupModal, C64StudioApp
+    from c64u_studio.agy_cli import AgyStatus
+    from c64u_studio.tui import AgySetupModal, C64StudioApp
 
     settings_file = tmp_path / "studio_settings.json"
-    monkeypatch.setattr("c64u_bridge.env.get_studio_settings_path", lambda: settings_file)
+    monkeypatch.setattr("c64u_studio.env.get_studio_settings_path", lambda: settings_file)
 
     fake_claude = tmp_path / "claude.exe"
     fake_claude.write_text("fake", encoding="utf-8")
@@ -2299,7 +2299,7 @@ def test_c64_studio_provider_selection_between_agy_and_claude(shared_root, tmp_p
         agy_bin=str(tmp_path / "missing_agy.exe"),
         claude_bin=str(fake_claude),
     )
-    with patch("c64u_bridge.agy_cli.shutil.which", return_value=None), patch.object(
+    with patch("c64u_studio.agy_cli.shutil.which", return_value=None), patch.object(
         app.agy, "candidate_binary_paths", return_value=[]
     ):
         app.check_agy_cli_startup(full=False)
@@ -2358,7 +2358,7 @@ def test_c64_studio_provider_selection_between_agy_and_claude(shared_root, tmp_p
 
 
 def test_setup_bridge_configures_both_antigravity_and_claude(tmp_path, monkeypatch):
-    """Verify setup_bridge.py configures MCP for both Antigravity and Claude Code and persists provider choice."""
+    """Verify setup_studio.py configures MCP for both Antigravity and Claude Code and persists provider choice."""
     import json
     import sys
     from pathlib import Path
@@ -2394,10 +2394,10 @@ def test_setup_bridge_configures_both_antigravity_and_claude(tmp_path, monkeypat
     claude_global_cfg = json.loads((fake_home / ".claude.json").read_text(encoding="utf-8"))
     agy_global_cfg = json.loads((fake_home / ".gemini" / "config" / "mcp_config.json").read_text(encoding="utf-8"))
 
-    assert "c64u-bridge" in agy_cfg["mcpServers"]
-    assert "c64u-bridge" in claude_proj_cfg["mcpServers"]
-    assert "c64u-bridge" in claude_global_cfg["mcpServers"]
-    assert "c64u-bridge" in agy_global_cfg["mcpServers"]
+    assert "c64u-studio" in agy_cfg["mcpServers"]
+    assert "c64u-studio" in claude_proj_cfg["mcpServers"]
+    assert "c64u-studio" in claude_global_cfg["mcpServers"]
+    assert "c64u-studio" in agy_global_cfg["mcpServers"]
 
     setup_bridge.save_ai_provider_preference("claude")
     saved_prefs = json.loads(settings_path.read_text(encoding="utf-8"))
@@ -2407,7 +2407,7 @@ def test_setup_bridge_configures_both_antigravity_and_claude(tmp_path, monkeypat
 def test_update_cli_refreshes_and_preserves_available_models(tmp_path):
     """Verify update_cli() queries live models and subsequent detect_cli(fetch_models=False) preserves them."""
     from unittest.mock import MagicMock, patch
-    from c64u_bridge.agy_cli import AgyCliConnector
+    from c64u_studio.agy_cli import AgyCliConnector
 
     fake_agy = tmp_path / "agy.exe"
     fake_agy.write_text("fake", encoding="utf-8")
@@ -2423,7 +2423,7 @@ def test_update_cli_refreshes_and_preserves_available_models(tmp_path):
             if args == ["--version"]:
                 return MagicMock(returncode=0, stdout="2.1.325 (Claude Code)\n", stderr="")
             if args == ["mcp", "list"]:
-                return MagicMock(returncode=0, stdout="c64u-bridge\n", stderr="")
+                return MagicMock(returncode=0, stdout="c64u-studio\n", stderr="")
             if args == ["--help"]:
                 return MagicMock(
                     returncode=0,
@@ -2435,7 +2435,7 @@ def test_update_cli_refreshes_and_preserves_available_models(tmp_path):
         if args == ["--version"]:
             return MagicMock(returncode=0, stdout="1.5.29\n", stderr="")
         if args == ["mcp", "list"]:
-            return MagicMock(returncode=0, stdout="c64u-bridge\n", stderr="")
+            return MagicMock(returncode=0, stdout="c64u-studio\n", stderr="")
         if args == ["models"]:
             return MagicMock(
                 returncode=0,
@@ -2447,7 +2447,7 @@ def test_update_cli_refreshes_and_preserves_available_models(tmp_path):
             )
         return MagicMock(returncode=0, stdout="", stderr="")
 
-    with patch("c64u_bridge.agy_cli.subprocess.run", side_effect=_fake_subprocess):
+    with patch("c64u_studio.agy_cli.subprocess.run", side_effect=_fake_subprocess):
         ok, msg = conn.update_cli(provider="agy")
         assert ok is True
         assert "2 models refreshed" in msg
@@ -2467,8 +2467,8 @@ def test_update_cli_refreshes_and_preserves_available_models(tmp_path):
 def test_agy_setup_modal_update_and_redetect_refresh_both_model_menus(shared_root, tmp_path, monkeypatch):
     """Verify clicking UPDATE CLI and RE-DETECT refreshes models in both AgySetupModal and main C64 Studio."""
     from unittest.mock import patch
-    from c64u_bridge.agy_cli import AgyStatus
-    from c64u_bridge.c64_studio import AgySetupModal
+    from c64u_studio.agy_cli import AgyStatus
+    from c64u_studio.c64_studio import AgySetupModal
 
     settings_file = tmp_path / "studio_settings.json"
     monkeypatch.setenv("C64U_STUDIO_SETTINGS", str(settings_file))

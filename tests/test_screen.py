@@ -1,5 +1,5 @@
 import unittest
-from c64u_bridge.screen import screen_code_to_ascii, format_screen
+from c64u_studio.screen import screen_code_to_ascii, format_screen
 
 
 class TestScreen(unittest.TestCase):

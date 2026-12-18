@@ -6,7 +6,7 @@ import struct
 from pathlib import Path
 import pytest
 
-from c64u_bridge.tap import (
+from c64u_studio.tap import (
     PULSE_SHORT,
     PULSE_MEDIUM,
     PULSE_LONG,
@@ -21,7 +21,7 @@ from c64u_bridge.tap import (
     save_prg_to_tap,
     read_tap_info,
 )
-from c64u_bridge.compiler import CompilationResult, CrossCompiler
+from c64u_studio.compiler import CompilationResult, CrossCompiler
 
 
 def test_pulse_constants():

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from c64u_bridge import c64_studio, env, gamedev
+from c64u_studio import c64_studio, env, gamedev
 
 
 def _make_zip_bytes(entries: dict[str, bytes]) -> bytes:

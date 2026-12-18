@@ -1,5 +1,5 @@
 name: Bug Report
-description: Report a bug or hardware communication issue in C64U Antigravity Bridge
+description: Report a bug or hardware communication issue in C64U Studio
 title: "[Bug]: "
 labels: ["bug"]
 body:
@@ -60,7 +60,7 @@ body:
     id: firmware_version
     attributes:
       label: C64U Firmware Version
-      description: Firmware version reported by your Ultimate device (e.g. from C64U menu or `c64u-bridge status`).
+      description: Firmware version reported by your Ultimate device (e.g. from C64U menu or `c64u-studio status`).
       placeholder: e.g., 3.11, 3.12, or beta build
     validations:
       required: true
@@ -97,7 +97,7 @@ body:
       label: Steps to Reproduce
       description: Step-by-step instructions to reproduce the issue.
       placeholder: |
-        1. Run command 'c64u-bridge ...'
+        1. Run command 'c64u-studio ...'
         2. Execute MCP tool '...'
         3. See error
     validations:

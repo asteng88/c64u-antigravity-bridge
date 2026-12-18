@@ -1,5 +1,5 @@
 import pytest
-from c64u_bridge.sprite import Sprite, SpriteMode, SpriteTool, C64Color
+from c64u_studio.sprite import Sprite, SpriteMode, SpriteTool, C64Color
 
 
 def test_sprite_initialization():
@@ -117,7 +117,7 @@ def test_sprite_asm_generation():
 
 
 def test_commodore_logo_and_vic2_setup():
-    from c64u_bridge.sprite import create_commodore_logo_sprite
+    from c64u_studio.sprite import create_commodore_logo_sprite
     s = create_commodore_logo_sprite()
     assert s.mode == SpriteMode.MULTICOLOR
     assert s.color == C64Color.LIGHT_GREY.value

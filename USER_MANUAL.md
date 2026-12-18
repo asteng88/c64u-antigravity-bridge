@@ -2,7 +2,7 @@
 
 ![C64U Studio by Station 88 Retro Splash Screen](screenshots/manual/01_splash_screen.png)
 
-> **Version 0.2.3** · Multi-Language Commodore 64 Ultimate IDE, Native C64 Sprite & Animation Studio, 6502 Debugger & Optimizer, Game Dev Suite, and Antigravity/Claude AI Hardware Bridge.
+> **Version 0.2.3** · Multi-Language Commodore 64 Ultimate IDE, Native C64 Sprite & Animation Studio, 6502 Debugger & Optimizer, Game Dev Suite, and Antigravity/Claude AI Hardware Integration.
 
 Welcome to **C64U Studio** — an all-in-one desktop IDE for writing, debugging, optimizing, and deploying Commodore 64 software directly to physical **Commodore 64 Ultimate (C64U)** and **Ultimate 64** hardware over high-speed HTTP DMA and persistent FTP.
 
@@ -47,12 +47,12 @@ For complete cross-platform installation instructions (**Windows, Fedora 45 / Li
 
 ```bash
 # Linux (Fedora 45, Ubuntu, Arch) & macOS — one-command standalone installer:
-curl -fsSL https://raw.githubusercontent.com/asteng88/c64u-antigravity-bridge/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/asteng88/c64u-studio/main/install.sh | bash
 ```
 
 ```powershell
 # Windows PowerShell — one-command standalone installer:
-irm https://raw.githubusercontent.com/asteng88/c64u-antigravity-bridge/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/asteng88/c64u-studio/main/install.ps1 | iex
 ```
 
 Or from a cloned repository:
@@ -63,7 +63,7 @@ Or from a cloned repository:
 
 # Or cross-platform standalone installer / Python wizard
 python install_c64u_studio.py
-python setup_bridge.py
+python setup_studio.py
 ```
 
 ### Launching C64U Studio
@@ -142,7 +142,7 @@ Open **Settings** via **`Ctrl+,`**, **`Help → Settings`**, or the **Settings**
 - **Port:** HTTP REST API port (default `80`).
 - **Network Password:** Optional C64U network password (sent via the `X-Password` header). Click the eye icon to reveal/hide.
 - **Test Connection:** Probes your C64U live before saving, reporting the detected hardware product and firmware version — and warning automatically if firmware is below **1.2.1**.
-- Clicking **Apply & Save** updates the live hardware client immediately, refreshes bridge status, and persists your configuration to `studio_settings.json`.
+- Clicking **Apply & Save** updates the live hardware client immediately, refreshes C64U connection status, and persists your configuration to `studio_settings.json`.
 
 ### 2. Appearance & UI Mode
 - **Interface Mode:** Toggle between **Modern** (default ModernTtk workspace) and **Retro** (Classic C64 mode) while preserving all open editor tabs.
@@ -365,7 +365,7 @@ Open **AGY AI** from the left Workspace rail (or press **`Shift+F12` / `Alt+A`**
 
 ### Guided Setup & MCP Linking (`Ctrl+K`)
 - Click **Setup** (or `Help → AGY CLI Setup [Ctrl+K]`) to check installation status for both `agy` and `claude`.
-- Supports **1-click Auto-Download & Install**, authentication guidance, **Check for Updates & Refresh Available Models** (automatically populating newly released models into the dropdown), and **1-click `c64u-bridge` MCP Server Registration** (`agy mcp add`).
+- Supports **1-click Auto-Download & Install**, authentication guidance, **Check for Updates & Refresh Available Models** (automatically populating newly released models into the dropdown), and **1-click `c64u-studio` MCP Server Registration** (`agy mcp add`).
 
 ### Console Controls & Workflow
 - **CLI:** Switch between **Antigravity (`agy`)** and **Claude Code (`claude`)**.

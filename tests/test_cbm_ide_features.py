@@ -12,12 +12,12 @@ import tkinter as tk
 
 import pytest
 
-from c64u_bridge.asm_advisor import (
+from c64u_studio.asm_advisor import (
     analyze_assembly,
     apply_all_safe_fixes,
     apply_optimization_fix,
 )
-from c64u_bridge.basic_editor import (
+from c64u_studio.basic_editor import (
     BASIC_LOAD_ADDR,
     NEW_BASIC_TEMPLATE,
     compile_basic,
@@ -26,11 +26,11 @@ from c64u_bridge.basic_editor import (
     renumber_basic,
     tokenize_basic_line,
 )
-from c64u_bridge.branch_viewer import analyze_branches
-from c64u_bridge.c64_studio import C64StudioApp
-from c64u_bridge.compiler import CrossCompiler
-from c64u_bridge.debugger import DebugSession
-from c64u_bridge.symbols import DebugSymbol
+from c64u_studio.branch_viewer import analyze_branches
+from c64u_studio.c64_studio import C64StudioApp
+from c64u_studio.compiler import CrossCompiler
+from c64u_studio.debugger import DebugSession
+from c64u_studio.symbols import DebugSymbol
 
 
 @pytest.fixture(scope="module")

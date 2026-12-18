@@ -427,7 +427,7 @@ class CrossCompiler:
                 stderr=str(e),
                 error_message=(
                     f"Oscar64 execution error ({self.oscar64_bin}): {e}. "
-                    "Ensure 'oscar64' is installed in tools/oscar64/bin, on PATH, or set OSCAR64_BIN in .env (run setup_bridge.py)."
+                    "Ensure 'oscar64' is installed in tools/oscar64/bin, on PATH, or set OSCAR64_BIN in .env (run setup_studio.py)."
                 ),
             )
 
@@ -545,7 +545,7 @@ class CrossCompiler:
             try:
                 req = urllib.request.Request(
                     url,
-                    headers={"User-Agent": "C64U-Antigravity-Bridge/1.0 (KickAssembler Version Checker)"},
+                    headers={"User-Agent": "C64U-Studio/1.0 (KickAssembler Version Checker)"},
                 )
                 with urllib.request.urlopen(req, timeout=timeout) as resp:
                     html = resp.read().decode("utf-8", errors="ignore")
@@ -626,7 +626,7 @@ class CrossCompiler:
             _notify(f"DOWNLOADING KICKASSEMBLER FROM {download_url}...")
             req = urllib.request.Request(
                 download_url,
-                headers={"User-Agent": "C64U-Antigravity-Bridge/1.0 (KickAssembler Updater)"},
+                headers={"User-Agent": "C64U-Studio/1.0 (KickAssembler Updater)"},
             )
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 zip_bytes = resp.read()

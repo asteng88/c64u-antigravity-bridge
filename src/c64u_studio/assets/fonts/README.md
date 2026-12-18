@@ -1,6 +1,6 @@
 # Bundled Commodore 64 Font & Attribution
 
-The **C64U Antigravity Bridge** (C64 Lookalike Studio) registers this bundled font file privately for its own process on Windows (`FR_PRIVATE`); it does not require system-wide installation.
+The **C64U Studio** (C64 Lookalike Studio) registers this bundled font file privately for its own process on Windows (`FR_PRIVATE`); it does not require system-wide installation.
 
 | File | Used for | Creator, Source & License |
 | --- | --- | --- |

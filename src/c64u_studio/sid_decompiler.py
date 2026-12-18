@@ -373,7 +373,7 @@ def _metadata_lines(sid: SidFile) -> list[str]:
     }
     metadata_json = json.dumps(metadata, ensure_ascii=True, separators=(",", ":"))
     return [
-        "// Reverse-decompiled by C64U Antigravity Bridge",
+        "// Reverse-decompiled by C64U Studio",
         f"// C64U_SID_METADATA: {metadata_json}",
         f"// Format: {h.magic} v{h.version} | Title: {h.name or '(untitled)'}",
         f"// Author: {h.author or '(unknown)'} | Released: {h.released or '(unknown)'}",

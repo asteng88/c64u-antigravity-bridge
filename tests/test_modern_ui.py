@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from c64u_bridge.c64_studio import C64StudioApp
-from c64u_bridge.modern_ui import (
+from c64u_studio.c64_studio import C64StudioApp
+from c64u_studio.modern_ui import (
     HAS_MODERNTTK,
     StudioBadge,
     StudioButton,
@@ -197,7 +197,7 @@ def test_settings_modal_switches_between_modern_and_retro_preserving_buffers(mod
 @pytest.mark.skipif(not HAS_MODERNTTK, reason="ModernTtk must be installed")
 def test_ai_streaming_causes_zero_layout_width_jitter_or_tab_flicker(modern_root, isolated_settings, tmp_path):
     """Ensure rapid AI code streaming never jitters badge/button widths, recreates file tabs, or jumps labels."""
-    from c64u_bridge.agy_cli import ExtractedCodeBlock
+    from c64u_studio.agy_cli import ExtractedCodeBlock
 
     root = modern_root
     app = C64StudioApp(root=root, skip_boot=True, start_maximized=False)
@@ -247,7 +247,7 @@ def test_ai_streaming_causes_zero_layout_width_jitter_or_tab_flicker(modern_root
 @pytest.mark.skipif(not HAS_MODERNTTK, reason="ModernTtk must be installed")
 def test_ai_effort_strictly_matches_model_effort_tier(modern_root, isolated_settings):
     """Cannot have High in Model and Medium in Effort; effort auto-syncs and switches sibling variants."""
-    from c64u_bridge.agy_cli import infer_effort_from_model
+    from c64u_studio.agy_cli import infer_effort_from_model
 
     assert infer_effort_from_model("gemini-4-neon-high") == "high"
     assert infer_effort_from_model("gemini-4-neon-medium") == "medium"
@@ -291,8 +291,8 @@ def test_ai_effort_strictly_matches_model_effort_tier(modern_root, isolated_sett
 @pytest.mark.skipif(not HAS_MODERNTTK, reason="ModernTtk must be installed")
 def test_popups_follow_selected_style_while_splash_stays_retro(modern_root, isolated_settings, tmp_path):
     """All popup modals follow Modern or Retro C64 style; Startup Splash always remains Retro."""
-    from c64u_bridge.agy_cli import AgyStatus
-    from c64u_bridge.c64_studio import (
+    from c64u_studio.agy_cli import AgyStatus
+    from c64u_studio.c64_studio import (
         THEMES,
         AgySetupModal,
         BuildOutputModal,
@@ -304,7 +304,7 @@ def test_popups_follow_selected_style_while_splash_stays_retro(modern_root, isol
         OpenFileModal,
         UnsavedChangesModal,
     )
-    from c64u_bridge.modern_ui import PromptInputModal, StudioRadioButton, mtk
+    from c64u_studio.modern_ui import PromptInputModal, StudioRadioButton, mtk
 
     app = C64StudioApp(root=modern_root, skip_boot=True, start_maximized=False)
     modern_root.update_idletasks()
@@ -443,7 +443,7 @@ def test_popups_follow_selected_style_while_splash_stays_retro(modern_root, isol
 def test_settings_modal_c64u_ip_port_password_and_persistence(modern_root, isolated_settings, monkeypatch):
     """Settings modal configures C64U IP, port, and password (Modern & Retro), tests live, and persists."""
     from unittest.mock import patch
-    from c64u_bridge.client import C64UClient, FirmwareStatus
+    from c64u_studio.client import C64UClient, FirmwareStatus
 
     monkeypatch.delenv("C64U_HOST", raising=False)
     monkeypatch.delenv("C64U_PORT", raising=False)

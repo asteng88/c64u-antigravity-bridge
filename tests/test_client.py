@@ -3,8 +3,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from c64u_bridge.client import C64UClient, C64UClientError
-from c64u_bridge.server import MCPServerHandler, create_tool_definitions, parse_address
+from c64u_studio.client import C64UClient, C64UClientError
+from c64u_studio.server import MCPServerHandler, create_tool_definitions, parse_address
 
 
 class TestClient(unittest.TestCase):
@@ -19,7 +19,7 @@ class TestClient(unittest.TestCase):
         self.assertEqual(parse_address("1024"), 1024)
         self.assertEqual(parse_address("d800"), 0xD800)
 
-    @patch("c64u_bridge.client.httpx.Client")
+    @patch("c64u_studio.client.httpx.Client")
     def test_play_sid_uploads_binary_attachment_and_subtune(self, client_class):
         response = Mock()
         response.content = b'{"errors": []}'
@@ -46,7 +46,7 @@ class TestClient(unittest.TestCase):
         )
         self.assertEqual(result["bytes_sent"], len(b"PSID payload"))
 
-    @patch("c64u_bridge.client.httpx.Client")
+    @patch("c64u_studio.client.httpx.Client")
     def test_play_sid_surfaces_firmware_errors(self, client_class):
         response = Mock()
         response.content = b'{"errors": ["invalid SID"]}'

@@ -2,10 +2,10 @@ from pathlib import Path
 
 import pytest
 
-from c64u_bridge.compiler import CompilationResult
-from c64u_bridge.sid_compiler import build_sid, compile_sid_source
-from c64u_bridge.sid_decompiler import SidDecompileError, decompile_sid, parse_sid
-from c64u_bridge.tui import C64PythonToAsmApp
+from c64u_studio.compiler import CompilationResult
+from c64u_studio.sid_compiler import build_sid, compile_sid_source
+from c64u_studio.sid_decompiler import SidDecompileError, decompile_sid, parse_sid
+from c64u_studio.tui import C64PythonToAsmApp
 
 
 def make_sid(*, embedded_load: bool = False) -> bytes:

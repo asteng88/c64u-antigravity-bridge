@@ -1,5 +1,5 @@
 import pytest
-from c64u_bridge.transpiler import PythonTo6502Transpiler, TranspileOptions, PRESETS
+from c64u_studio.transpiler import PythonTo6502Transpiler, TranspileOptions, PRESETS
 
 
 def test_transpile_simple_assignment():

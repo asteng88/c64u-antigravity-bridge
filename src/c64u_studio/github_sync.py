@@ -56,7 +56,7 @@ def find_studio_root() -> Optional[Path]:
     """Return the root directory of the C64U Studio installation if running from a source checkout."""
     here = Path(__file__).resolve()
     for parent in (here.parents[2] if len(here.parents) > 2 else here.parent, here.parent):
-        if (parent / "src" / "c64u_bridge" / "c64_studio.py").is_file():
+        if (parent / "src" / "c64u_studio" / "c64_studio.py").is_file():
             return parent
     return None
 
@@ -71,7 +71,7 @@ def is_studio_repo_root(path: Union[Path, str]) -> bool:
     if studio_root is not None and resolved == studio_root:
         return True
     # Also recognize any standalone clone of the C64U Studio repository
-    if (resolved / "src" / "c64u_bridge" / "c64_studio.py").is_file() and (resolved / "pyproject.toml").is_file():
+    if (resolved / "src" / "c64u_studio" / "c64_studio.py").is_file() and (resolved / "pyproject.toml").is_file():
         return True
     return False
 

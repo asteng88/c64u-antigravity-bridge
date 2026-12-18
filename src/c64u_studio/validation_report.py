@@ -1,5 +1,5 @@
 """
-Automated Deployment Validation Report Engine for C64U Antigravity Bridge.
+Automated Deployment Validation Report Engine for C64U Studio.
 
 Records and compares post-deployment telemetry after each C64 build/DMA run:
 1. Compilation success, assembler used, load/end addresses, and generated PRG size + SHA-256 hash.

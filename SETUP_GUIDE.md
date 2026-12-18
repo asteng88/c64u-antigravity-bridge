@@ -24,12 +24,12 @@ The standalone installer automatically detects your operating system and package
 
 ### Linux (Fedora 45, Ubuntu/Debian, Arch, openSUSE) & macOS
 ```bash
-curl -fsSL https://raw.githubusercontent.com/asteng88/c64u-antigravity-bridge/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/asteng88/c64u-studio/main/install.sh | bash
 ```
 
 ### Windows (PowerShell)
 ```powershell
-irm https://raw.githubusercontent.com/asteng88/c64u-antigravity-bridge/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/asteng88/c64u-studio/main/install.ps1 | iex
 ```
 
 ### Installer Options (`install_c64u_studio.py`)
@@ -53,7 +53,7 @@ python3 install_c64u_studio.py --skip-prereqs --skip-toolchains
 
 ## 2. Using the Compiled Standalone Installer Binary
 
-On machines where Python is not installed at all, download the single-file native installer from [GitHub Releases](https://github.com/asteng88/c64u-antigravity-bridge/releases):
+On machines where Python is not installed at all, download the single-file native installer from [GitHub Releases](https://github.com/asteng88/c64u-studio/releases):
 
 | Platform | Standalone Installer Binary | Default Install Folder |
 | :--- | :--- | :--- |
@@ -129,7 +129,7 @@ sudo pacman -S --needed \
    - **Network Password:** Enter your C64U password if enabled under *Ultimate Menu → Network Services*.
    - Click **Test Connection** — C64U Studio verifies live connectivity and firmware version (recommending **1.2.1+** for per-title `.cfg` profiles, FTP storage, and the built-in Machine Code Monitor).
    - Click **Apply & Save**.
-3. *(Optional)* Press **`Ctrl+K`** to connect **Google Antigravity CLI (`agy`)** or **Claude Code (`claude`)** and link the `c64u-bridge` MCP server in one click.
+3. *(Optional)* Press **`Ctrl+K`** to connect **Google Antigravity CLI (`agy`)** or **Claude Code (`claude`)** and link the `c64u-studio` MCP server in one click.
 
 ---
 
@@ -137,7 +137,7 @@ sudo pacman -S --needed \
 
 C64U Studio includes a direct **GitHub Releases Auto-Updater** modeled after SignalWin:
 
-- **Automatic Background Check:** 3 seconds after startup, C64U Studio quietly checks `asteng88/c64u-antigravity-bridge/releases/latest` against your packaged `VERSION` file.
+- **Automatic Background Check:** 3 seconds after startup, C64U Studio quietly checks `asteng88/c64u-studio/releases/latest` against your packaged `VERSION` file.
 - **Manual Check Anytime:** Click **`Help → Check for Updates`** (or open the Command Palette `Ctrl+Shift+P` → `Check Updates`).
 - **Verified HTTPS & SHA-256 Downloads:** Update assets download strictly over HTTPS with live progress, cancellation support, exact byte-length validation, and SHA-256 digest verification when published by GitHub.
 - **1-Click In-Place Self-Update & Restart:**

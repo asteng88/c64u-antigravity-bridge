@@ -1,5 +1,5 @@
 """
-Tests for the four advanced C64U Studio & Antigravity Bridge workflow upgrades:
+Tests for the four advanced C64U Studio & C64U Studio workflow upgrades:
 1. Stock 64 KB EasyFlash .crt exporter & multi-bank F7 build mastering (build_tool.py).
 2. Per-Scanline Cycle Budget & Bad-Line Profiler (Python-to-6502, 6502 ASM, Oscar64 C, Validation Report, MCP).
 3. Async MCP Status for Hardware Soak Tests (`c64_start_soak_test` + `c64_job_status`, running/completed/cancelled).
@@ -17,17 +17,17 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from c64u_bridge.async_jobs import AsyncJobManager
-from c64u_bridge.compiler import CompilationResult
-from c64u_bridge.crt import STOCK_64K_BANKS, prg_to_crt, read_crt, save_prg_to_crt
-from c64u_bridge.monitor_sync import (
+from c64u_studio.async_jobs import AsyncJobManager
+from c64u_studio.compiler import CompilationResult
+from c64u_studio.crt import STOCK_64K_BANKS, prg_to_crt, read_crt, save_prg_to_crt
+from c64u_studio.monitor_sync import (
     MemoryByteDiff,
     build_monitor_script,
     diff_memory_snapshots,
     extract_breakpoints_from_source,
     sync_monitor_session,
 )
-from c64u_bridge.raster_profiler import (
+from c64u_studio.raster_profiler import (
     available_cycles_for_line,
     is_bad_line,
     profile_6502_asm,
@@ -35,9 +35,9 @@ from c64u_bridge.raster_profiler import (
     profile_python_c64,
     profile_source_file,
 )
-from c64u_bridge.server import MCPServerHandler, create_tool_definitions
-from c64u_bridge.symbols import DebugSymbol
-from c64u_bridge.validation_report import DeploymentValidator
+from c64u_studio.server import MCPServerHandler, create_tool_definitions
+from c64u_studio.symbols import DebugSymbol
+from c64u_studio.validation_report import DeploymentValidator
 
 
 # ---------------------------------------------------------------------------
@@ -480,7 +480,7 @@ def test_monitor_sync_breakpoints_diffs_script_and_ftp(tmp_path):
     assert diffs[0].revert_command() == "> 0401 20 20"
     assert diffs[1].inspect_command() == "m 0405 0405"
 
-    with patch("c64u_bridge.monitor_sync.deploy_to_c64u_ftp") as mock_ftp:
+    with patch("c64u_studio.monitor_sync.deploy_to_c64u_ftp") as mock_ftp:
         mock_ftp.return_value = SimpleNamespace(ok=True, summary=lambda: "Uploaded 2 file(s) to /SD/c64u-studio")
         res = sync_monitor_session(
             prg,

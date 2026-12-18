@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from c64u_bridge.crt import (
+from c64u_studio.crt import (
     BANK_FULL_SIZE,
     BANK_HALF_SIZE,
     CHIP_TYPE_FLASH,
@@ -28,7 +28,7 @@ from c64u_bridge.crt import (
     read_crt,
     save_prg_to_crt,
 )
-from c64u_bridge.title_config import (
+from c64u_studio.title_config import (
     TitleConfig,
     infer_title_config,
     parse_title_cfg,

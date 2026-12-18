@@ -2,7 +2,7 @@
 Direct GitHub Releases auto-updater for C64U Studio (Windows, Linux, and macOS).
 
 Mirrors the verified SignalWin updater architecture:
-- Queries GitHub Releases API (``asteng88/c64u-antigravity-bridge/releases/latest``)
+- Queries GitHub Releases API (``asteng88/c64u-studio/releases/latest``)
 - Compares semantic versions against the single-source ``VERSION`` file
 - Selects the matching platform asset (Windows ``.exe``/``.zip``, Linux ``.tar.gz``/``.zip``/ELF,
   macOS ``.zip``/``.dmg``/``.tar.gz``)
@@ -33,7 +33,7 @@ from typing import Any, Callable, Optional, Tuple
 
 from .version import APP_VERSION
 
-GITHUB_REPO = os.getenv("C64_STUDIO_GITHUB_REPO", "asteng88/c64u-antigravity-bridge")
+GITHUB_REPO = os.getenv("C64_STUDIO_GITHUB_REPO", "asteng88/c64u-studio")
 GITHUB_LATEST_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
 

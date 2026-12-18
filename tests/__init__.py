@@ -1,1 +1,1 @@
-"""Test package for c64u-bridge."""
+"""Test package for c64u-studio."""

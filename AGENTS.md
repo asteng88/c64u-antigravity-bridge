@@ -1,6 +1,6 @@
-# Antigravity Workspace Guide: C64U Antigravity Bridge
+# Antigravity Workspace Guide: C64U Studio
 
-Welcome to the **Commodore 64 Ultimate (C64U) Antigravity Bridge** repository. This project connects Google Antigravity agents directly to physical Commodore 64 Ultimate hardware via DMA over the local network, allowing seamless compilation, execution, debugging, screen inspection, and interactive hardware development.
+Welcome to the **Commodore 64 Ultimate (C64U) Studio** repository. This project connects Google Antigravity agents directly to physical Commodore 64 Ultimate hardware via DMA over the local network, allowing seamless compilation, execution, debugging, screen inspection, and interactive hardware development.
 
 ---
 
@@ -33,7 +33,7 @@ A comprehensive expert skill is installed in this workspace at:
    * Always preferred for maximum visual fidelity, demoscene effects (raster bars, plasma, FLI), cycle-exact raster splits, sprite multiplexing, and rich 3-voice SID music/sound engines.
    * Standard header: `BasicUpstart2(entry_point)` and `* = $0810`.
 2. **Python (`.py`)**:
-   * Parsed and translated by `c64u_bridge.transpiler` to 6502 assembly.
+   * Parsed and translated by `c64u_studio.transpiler` to 6502 assembly.
    * Ideal for rapid game prototypes, text engines, math routines, and quick screen tests.
    * Supports inline assembly via `asm(""" ... """)` for hardware synchronization.
 

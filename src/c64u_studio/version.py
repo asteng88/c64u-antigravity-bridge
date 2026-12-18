@@ -20,7 +20,7 @@ def version_file() -> Path:
     repo_root = Path(__file__).resolve().parents[2] / "VERSION"
     if repo_root.is_file():
         return repo_root
-    # Installed wheel fallback: c64u_bridge/VERSION
+    # Installed wheel fallback: c64u_studio/VERSION
     pkg_local = Path(__file__).resolve().parent / "VERSION"
     if pkg_local.is_file():
         return pkg_local
@@ -39,7 +39,7 @@ def read_version(path: Path | None = None) -> str:
     try:
         import importlib.metadata as _meta
 
-        return _meta.version("c64u-bridge")
+        return _meta.version("c64u-studio")
     except Exception:
         return "0.0.0+unknown"
 

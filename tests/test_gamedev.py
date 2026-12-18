@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from c64u_bridge import project
-from c64u_bridge.gamedev import GAME_TOOLS, run_tool, tool_command, tools_root
+from c64u_studio import project
+from c64u_studio.gamedev import GAME_TOOLS, run_tool, tool_command, tools_root
 
 ROOT = tools_root()
 IRONFRONT = ROOT / "game_dev" / "ironfront"
@@ -289,7 +289,7 @@ def test_hyperload_tape_stops_on_a_bad_checksum():
 
 def test_hyperload_tape_boot_file_autostarts_through_the_idle_vector(tmp_path):
     sys.path.insert(0, str(ROOT / "src"))
-    from c64u_bridge.tap import extract_tap_stages, read_tap_info
+    from c64u_studio.tap import extract_tap_stages, read_tap_info
 
     prg = tmp_path / "game.prg"
     prg.write_bytes(b"\x01\x08" + bytes.fromhex("0b080a009e3230363400000000") + bytes(2) + bytes(600))
@@ -321,7 +321,7 @@ def test_hyperload_writes_the_path_and_name_it_is_given(tmp_path):
 
 def _kernal_header(tap):
     sys.path.insert(0, str(ROOT / "src"))
-    from c64u_bridge.tap import extract_tap_stages
+    from c64u_studio.tap import extract_tap_stages
 
     return extract_tap_stages(tap)[0].name.upper().encode()
 

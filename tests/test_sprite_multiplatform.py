@@ -4,26 +4,26 @@ import tkinter as tk
 from PIL import Image, ImageDraw
 import pytest
 
-from c64u_bridge.sprite import (
+from c64u_studio.sprite import (
     PLATFORM_SPECS,
     MultiPlatformSpriteFrame,
     PlatformType,
     SpriteAnimationProject,
     get_platform_palette,
 )
-from c64u_bridge.sprite_import import (
+from c64u_studio.sprite_import import (
     detect_and_strip_background,
     import_image_to_frames,
     quantize_to_platform,
     slice_sprite_sheet,
     smart_grid_downsample,
 )
-from c64u_bridge.sprite_animator import (
+from c64u_studio.sprite_animator import (
     generate_ai_animation_frames,
     generate_motion_cycle,
     tween_keyframes,
 )
-from c64u_bridge.sprite_studio_window import SpriteStudioWindow
+from c64u_studio.sprite_studio_window import SpriteStudioWindow
 
 
 # =============================================================================
@@ -162,7 +162,7 @@ def test_keyframe_tweening_and_motion_presets():
 
 def test_native_python_sprite_studio_window_full_workflow(tmp_path):
     """Verify native Python C64 SpriteStudioWindow starts with Commodore Logo and runs full workflow."""
-    from c64u_bridge.c64_studio import C64StudioApp
+    from c64u_studio.c64_studio import C64StudioApp
 
     root = getattr(tk, "_default_root", None)
     if root is None:
@@ -223,7 +223,7 @@ def test_native_python_sprite_studio_window_full_workflow(tmp_path):
 
     # 5. Verify legacy HTML/JS files are deleted
     from pathlib import Path
-    pkg_dir = Path(__file__).resolve().parents[1] / "src" / "c64u_bridge"
+    pkg_dir = Path(__file__).resolve().parents[1] / "src" / "c64u_studio"
     assert not (pkg_dir / "web" / "sprite_studio.html").exists()
     assert not (pkg_dir / "sprite_server.py").exists()
 
@@ -233,8 +233,8 @@ def test_native_python_sprite_studio_window_full_workflow(tmp_path):
 def test_agy_engine_sprite_generation_and_animation_workflow(tmp_path):
     """Verify Sprite Studio uses C64U Studio's AGY engine (not GEMINI_API_KEY) for sprite & animation generation."""
     from types import SimpleNamespace
-    from c64u_bridge.c64_studio import C64StudioApp
-    from c64u_bridge.sprite_animator import build_agy_sprite_prompt, parse_agy_sprite_response
+    from c64u_studio.c64_studio import C64StudioApp
+    from c64u_studio.sprite_animator import build_agy_sprite_prompt, parse_agy_sprite_response
 
     # Build a realistic 3-frame JSON sprite sheet response from AGY
     row_ship_0 = ["............"] * 7 + ["....2222....", "...223322...", "..12222221..", "...222222...", "....1..1...."] + ["............"] * 9

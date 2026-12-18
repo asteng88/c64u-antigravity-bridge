@@ -8,16 +8,16 @@ from unittest.mock import patch
 
 import pytest
 
-from c64u_bridge.c64_studio import C64StudioApp, CompileErrorFixModal
-from c64u_bridge.compiler import CompilationResult, CrossCompiler
-from c64u_bridge.error_log import (
+from c64u_studio.c64_studio import C64StudioApp, CompileErrorFixModal
+from c64u_studio.compiler import CompilationResult, CrossCompiler
+from c64u_studio.error_log import (
     _RECENT_LOCK,
     append_build_error,
     classify_build_error,
     extract_error_line_number,
     get_build_error_log_path,
 )
-import c64u_bridge.error_log as error_log_mod
+import c64u_studio.error_log as error_log_mod
 
 
 @pytest.fixture(autouse=True)

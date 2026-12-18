@@ -1,5 +1,5 @@
 """
-C64U Antigravity Bridge
+C64U Studio
 Connecting Google Antigravity to the Commodore 64 Ultimate (C64U) for real-time 6502 development.
 """
 

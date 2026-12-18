@@ -39,7 +39,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-GITHUB_REPO = os.getenv("C64_STUDIO_GITHUB_REPO", "asteng88/c64u-antigravity-bridge")
+GITHUB_REPO = os.getenv("C64_STUDIO_GITHUB_REPO", "asteng88/c64u-studio")
 GITHUB_LATEST_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_REPO_GIT_URL = f"https://github.com/{GITHUB_REPO}.git"
 GITHUB_MAIN_ZIP_URL = f"https://github.com/{GITHUB_REPO}/archive/refs/heads/main.zip"
@@ -606,8 +606,8 @@ def install_toolchains(install_dir: Path, plat: PlatformInfo, *, dry_run: bool =
 
     # 3. Register bundled PetMe64.ttf font on Linux / macOS
     font_candidates = [
-        install_dir / "src" / "c64u_bridge" / "assets" / "fonts" / "PetMe64.ttf",
-        install_dir / "_internal" / "c64u_bridge" / "assets" / "fonts" / "PetMe64.ttf",
+        install_dir / "src" / "c64u_studio" / "assets" / "fonts" / "PetMe64.ttf",
+        install_dir / "_internal" / "c64u_studio" / "assets" / "fonts" / "PetMe64.ttf",
     ]
     font_src = next((p for p in font_candidates if p.is_file()), None)
     if font_src is not None:
@@ -638,7 +638,7 @@ def create_os_shortcuts(install_dir: Path, plat: PlatformInfo, *, dry_run: bool 
             exec_target = install_dir / "c64u-studio.sh"
         icon_path = install_dir / "icons" / "app_icon_master.png"
         if not icon_path.is_file():
-            icon_path = install_dir / "src" / "c64u_bridge" / "assets" / "app_icon_master.png"
+            icon_path = install_dir / "src" / "c64u_studio" / "assets" / "app_icon_master.png"
 
         apps_dir = Path.home() / ".local" / "share" / "applications"
         apps_dir.mkdir(parents=True, exist_ok=True)

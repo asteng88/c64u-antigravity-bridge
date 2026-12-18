@@ -1,6 +1,6 @@
 # GitHub Repository Setup & Maintainer Guide
 
-This guide outlines the recommended GitHub repository settings, metadata, and social assets to maximize discoverability and community onboarding for the **C64U Antigravity Bridge**.
+This guide outlines the recommended GitHub repository settings, metadata, and social assets to maximize discoverability and community onboarding for the **C64U Studio**.
 
 ---
 
@@ -11,7 +11,7 @@ Under repository **Settings** → **General** (or the "About" gear on the main r
 * **Description**:
   > AI-assisted development bridge connecting Google Antigravity to physical Commodore 64 Ultimate hardware via MCP, REST and DMA.
 * **Website**:
-  > https://github.com/asteng88/c64u-antigravity-bridge
+  > https://github.com/asteng88/c64u-studio
 * **Include in the home page**: Check *Releases*, *Packages*, and *Environments* as appropriate.
 
 ---

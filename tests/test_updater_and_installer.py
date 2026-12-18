@@ -13,12 +13,12 @@ from unittest import mock
 
 import pytest
 
-import c64u_bridge
+import c64u_studio
 import install_c64u_studio as installer
-from c64u_bridge.c64_studio import C64StudioApp
-from c64u_bridge.modern_ui import UI_MODE_MODERN, UI_MODE_RETRO
-from c64u_bridge.update_dialog import UpdateDialog
-from c64u_bridge.updater import (
+from c64u_studio.c64_studio import C64StudioApp
+from c64u_studio.modern_ui import UI_MODE_MODERN, UI_MODE_RETRO
+from c64u_studio.update_dialog import UpdateDialog
+from c64u_studio.updater import (
     GITHUB_REPO,
     CheckStatus,
     ReleaseInfo,
@@ -34,7 +34,7 @@ from c64u_bridge.updater import (
     parse_version,
     replace_executable_in_place,
 )
-from c64u_bridge.version import APP_VERSION, read_version, version_file
+from c64u_studio.version import APP_VERSION, read_version, version_file
 
 
 @pytest.fixture(scope="module")
@@ -64,7 +64,7 @@ def test_version_file_is_single_source_of_truth(tmp_path: Path) -> None:
     assert vf.is_file()
     expected = vf.read_text(encoding="utf-8").strip()
     assert expected == APP_VERSION
-    assert c64u_bridge.__version__ == APP_VERSION
+    assert c64u_studio.__version__ == APP_VERSION
 
     custom = tmp_path / "VERSION"
     custom.write_text("1.4.2\n", encoding="utf-8")
@@ -101,8 +101,8 @@ def test_is_newer_version(current: str, candidate: str, expected: bool) -> None:
 
 
 def test_https_download_url_policy() -> None:
-    assert is_allowed_download_url("https://github.com/asteng88/c64u-antigravity-bridge/releases/download/v0.3.0/C64U-Studio-linux.tar.gz")
-    assert not is_allowed_download_url("http://github.com/asteng88/c64u-antigravity-bridge/releases/download/v0.3.0/C64U-Studio.exe")
+    assert is_allowed_download_url("https://github.com/asteng88/c64u-studio/releases/download/v0.3.0/C64U-Studio-linux.tar.gz")
+    assert not is_allowed_download_url("http://github.com/asteng88/c64u-studio/releases/download/v0.3.0/C64U-Studio.exe")
     assert not is_allowed_download_url("https://")
     assert not is_allowed_download_url("https://bad host/file.zip")
 
@@ -189,7 +189,7 @@ def test_check_for_updates_and_verified_download(tmp_path: Path) -> None:
     blob = b"ELF" + (b"C64UStudioPayload" * 512)
     good_sha = hashlib.sha256(blob).hexdigest()
     dest = tmp_path / "C64U-Studio"
-    url = "https://github.com/asteng88/c64u-antigravity-bridge/releases/download/v0.3.0/C64U-Studio"
+    url = "https://github.com/asteng88/c64u-studio/releases/download/v0.3.0/C64U-Studio"
 
     progress: list[tuple[int, int]] = []
     with mock.patch("urllib.request.urlopen", return_value=_FakeHTTPResponse(blob)):

@@ -4,10 +4,10 @@ import struct
 
 import pytest
 
-from c64u_bridge.crt import save_prg_to_crt
-from c64u_bridge.d64 import save_prg_to_d64
-from c64u_bridge.ftp_server import C64StudioFTPServer, is_lan_ip
-from c64u_bridge.title_config import write_title_config
+from c64u_studio.crt import save_prg_to_crt
+from c64u_studio.d64 import save_prg_to_d64
+from c64u_studio.ftp_server import C64StudioFTPServer, is_lan_ip
+from c64u_studio.title_config import write_title_config
 
 
 def test_is_lan_ip_allows_home_networks_and_blocks_public_ips():

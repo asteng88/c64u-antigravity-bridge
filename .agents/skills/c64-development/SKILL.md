@@ -34,7 +34,7 @@ For hardware behavior, timing, ROM entry points, disk/IEC code, or instruction-c
   * Mandatory for cycle-exact raster splits, raster bars, demoscene effects.
   * Mandatory for multi-voice SID tracker music, arpeggios, vibrato, and dynamic filter sweeps.
   * Mandatory for hardware sprite multiplexers and opening borders.
-* **Python (via `c64u_bridge.transpiler`)**:
+* **Python (via `c64u_studio.transpiler`)**:
   * Excellent for rapid game logic prototyping, text adventure engines, math solvers, and simple screen animations.
   * Supports seamless inline assembly (`asm(""" ... """)`) for performance-critical bottlenecks.
 
@@ -51,7 +51,7 @@ Create either a `.asm` (KickAssembler) or `.py` file in the workspace (e.g. `src
 ### Step 2: Build & Deploy via DMA
 Use the MCP tool or CLI to compile and push the program directly into C64 RAM over the network:
 * **MCP Tool**: Call `c64_build_and_run(source_path="path/to/source.asm")`.
-* **CLI (PowerShell/Bash)**: `uv run --no-sync c64u-bridge run path/to/source.asm`
+* **CLI (PowerShell/Bash)**: `uv run --no-sync c64u-studio run path/to/source.asm`
 
 ### Step 3: Inspect Screen & Diagnose
 Verify output directly without disturbing the physical C64 display:

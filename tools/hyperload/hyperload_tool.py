@@ -27,7 +27,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "build"))
 sys.path.insert(0, str(HERE.parent.parent / "src"))
 from build_tool import kickass_jar  # noqa: E402
-from c64u_bridge.tap import PULSE_SHORT, TYPE_MACHINE_CODE, create_header_payload, encode_block  # noqa: E402
+from c64u_studio.tap import PULSE_SHORT, TYPE_MACHINE_CODE, create_header_payload, encode_block  # noqa: E402
 
 # Pulse lengths in TAP units of 8 cycles. The threshold sits below the midpoint because the
 # loader only restarts its timer some 20 cycles after each edge.

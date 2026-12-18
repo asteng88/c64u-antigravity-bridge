@@ -2,13 +2,13 @@
 # ============================================================================
 # C64U Studio — One-Command Standalone Bootstrap Installer (Linux & macOS)
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/asteng88/c64u-antigravity-bridge/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/asteng88/c64u-studio/main/install.sh | bash
 # Or locally:
 #   ./install.sh --yes
 # ============================================================================
 set -euo pipefail
 
-RAW_INSTALLER_URL="https://raw.githubusercontent.com/asteng88/c64u-antigravity-bridge/main/install_c64u_studio.py"
+RAW_INSTALLER_URL="https://raw.githubusercontent.com/asteng88/c64u-studio/main/install_c64u_studio.py"
 
 # Ensure Python 3 exists before invoking the standalone Python installer
 if ! command -v python3 >/dev/null 2>&1; then

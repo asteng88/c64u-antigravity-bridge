@@ -1,5 +1,5 @@
 """
-Hub Launcher for C64U Studio & C64U Antigravity Bridge.
+Hub Launcher for C64U Studio.
 
 Launches the full-screen Tkinter **C64U Studio** (`c64_studio.py`) multi-language IDE
 (6502 Assembly, C/Oscar64, Python + Google Antigravity / Claude Code CLI) as the central
@@ -17,7 +17,7 @@ def _run_ftp_deploy_cli(argv: list[str]) -> None:
     from .ftp_deploy import DEFAULT_C64U_FTP_DIR, DEFAULT_C64U_FTP_PORT, deploy_to_c64u_ftp
 
     ap = argparse.ArgumentParser(
-        prog="c64u-bridge deploy",
+        prog="c64u-studio deploy",
         description="Persist .prg, .d64, .crt (and sibling .cfg) files to C64U storage over FTP (ftplib).",
     )
     ap.add_argument("files", nargs="+", help="Build artifact(s) to upload (.prg, .d64, .crt, .cfg)")
@@ -57,12 +57,12 @@ def main(argv: Optional[list[str]] = None) -> None:
         run_stdio_server()
         return
 
-    # Persistent FTP deploy path (`c64u-bridge deploy game.crt --remote-dir /SD/games`)
+    # Persistent FTP deploy path (`c64u-studio deploy game.crt --remote-dir /SD/games`)
     if args and args[0].lower() in ("deploy", "ftp-deploy"):
         _run_ftp_deploy_cli(args[1:])
         return
 
-    # Subcommand aliases (`c64u-bridge c64u-studio`, `c64-studio`, `studio`, `tui`) -> boot into C64U Studio
+    # Subcommand aliases (`c64u-studio c64u-studio`, `c64-studio`, `studio`, `tui`) -> boot into C64U Studio
     if args and args[0].lower() in ("c64u-studio", "c64-studio", "studio", "tui"):
         args = args[1:]
 

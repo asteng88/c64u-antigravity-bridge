@@ -1,6 +1,6 @@
 # Security Policy
 
-The **C64U Antigravity Bridge** connects development workstations and AI agent environments directly to physical Commodore 64 Ultimate (C64U) and Ultimate 64 hardware over a local network connection.
+The **C64U Studio** connects development workstations and AI agent environments directly to physical Commodore 64 Ultimate (C64U) and Ultimate 64 hardware over a local network connection.
 
 Because the bridge possesses Direct Memory Access (DMA) capabilities and can execute arbitrary machine code on the target C64 hardware, please review the security considerations below.
 

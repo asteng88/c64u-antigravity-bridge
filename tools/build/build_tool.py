@@ -238,7 +238,7 @@ def _package_extra_media(
         cfg_overrides["joystick_port"] = joy_port_override
 
     if write_cfg:
-        from c64u_bridge.title_config import write_title_config
+        from c64u_studio.title_config import write_title_config
 
         out_cfg = write_title_config(
             prg,
@@ -249,7 +249,7 @@ def _package_extra_media(
         print(f"wrote {_rel_display(out_cfg, here)}: {out_cfg.stat().st_size} bytes")
 
     if make_tap:
-        from c64u_bridge.tap import save_prg_to_tap
+        from c64u_studio.tap import save_prg_to_tap
 
         out_tap = prg.with_suffix(".tap")
         save_prg_to_tap(prg, tap_path=out_tap, tape_name=prg.stem)
@@ -283,14 +283,14 @@ def _package_extra_media(
         print(f"wrote {_rel_display(out_hyper, here)}: {out_hyper.stat().st_size} bytes")
 
     if make_d64:
-        from c64u_bridge.d64 import save_prg_to_d64
+        from c64u_studio.d64 import save_prg_to_d64
 
         out_d64 = prg.with_suffix(".d64")
         save_prg_to_d64(prg, d64_path=out_d64, disk_name=prg.stem.upper()[:16])
         print(f"wrote {_rel_display(out_d64, here)}: {out_d64.stat().st_size} bytes")
 
     if make_crt or make_crt_64k or cartridge_spec:
-        from c64u_bridge.crt import save_prg_to_crt
+        from c64u_studio.crt import save_prg_to_crt
 
         spec = dict(cartridge_spec or {})
         out_name = spec.get("output")
@@ -337,8 +337,8 @@ def _package_extra_media(
         print(f"wrote {_rel_display(out_crt, here)}: {out_crt.stat().st_size} bytes")
 
     if package_release_zip:
-        from c64u_bridge.release_packager import package_release
-        from c64u_bridge.title_config import infer_title_config
+        from c64u_studio.release_packager import package_release
+        from c64u_studio.title_config import infer_title_config
 
         rel_cfg = infer_title_config(
             title=prg.stem.upper(),
@@ -441,8 +441,8 @@ def _run_custom_build_script(
 
 def _compile_c_or_py_step(tool: str, src: pathlib.Path, env: Dict[str, str]) -> Optional[pathlib.Path]:
     sys.path.insert(0, str(REPO_ROOT / "src"))
-    from c64u_bridge.compiler import CrossCompiler
-    from c64u_bridge.transpiler import PythonTo6502Transpiler
+    from c64u_studio.compiler import CrossCompiler
+    from c64u_studio.transpiler import PythonTo6502Transpiler
 
     compiler = CrossCompiler()
     out_prg = src.with_suffix(".prg")

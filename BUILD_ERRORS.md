@@ -61,19 +61,19 @@ at line 5, column 28 in tmpcr6ewzhn.asm
 - **Stage**: `BUILD GAME COMPILE`
 - **Category**: `build_error`
 - **Language**: `asm`
-- **File**: `P:\c64u-antigravity-bridge\game_dev\dodgeball_88\dodgeball_88.asm`
+- **File**: `P:\c64u-studio\game_dev\dodgeball_88\dodgeball_88.asm`
 - **AI Context**: `agy | model=gemini-4-neon-high | effort=high`
 
 ### Diagnostics
 ```text
 building DODGEBALL  88: 1 steps
-  [asm] Output dir: P:\c64u-antigravity-bridge\game_dev\dodgeball_88
+  [asm] Output dir: P:\c64u-studio\game_dev\dodgeball_88
   [asm] parsing
   [asm] flex pass 1
   [asm] flex pass 2
   [asm] flex pass 3
   [asm] Output pass
-  [asm] Writing prg file: P:\c64u-antigravity-bridge\game_dev\dodgeball_88\dodgeball_88.prg
+  [asm] Writing prg file: P:\c64u-studio\game_dev\dodgeball_88\dodgeball_88.prg
   [asm] Memory Map
   [asm] ----------
   [asm] Default-segment:
@@ -197,19 +197,19 @@ at line 5, column 28 in tmpqajczsji.asm
 - **Stage**: `BUILD GAME COMPILE`
 - **Category**: `build_error`
 - **Language**: `asm`
-- **File**: `P:\c64u-antigravity-bridge\game_dev\dodgeball_88\dodgeball_88.asm`
+- **File**: `P:\c64u-studio\game_dev\dodgeball_88\dodgeball_88.asm`
 - **AI Context**: `agy | model=gemini-4-neon-high | effort=high`
 
 ### Diagnostics
 ```text
 building DODGEBALL  88: 1 steps
-  [asm] Output dir: P:\c64u-antigravity-bridge\game_dev\dodgeball_88
+  [asm] Output dir: P:\c64u-studio\game_dev\dodgeball_88
   [asm] parsing
   [asm] flex pass 1
   [asm] flex pass 2
   [asm] flex pass 3
   [asm] Output pass
-  [asm] Writing prg file: P:\c64u-antigravity-bridge\game_dev\dodgeball_88\dodgeball_88.prg
+  [asm] Writing prg file: P:\c64u-studio\game_dev\dodgeball_88\dodgeball_88.prg
   [asm] Memory Map
   [asm] ----------
   [asm] Default-segment:
@@ -233,19 +233,19 @@ game check found problems (see the [gamecheck] lines above)
 - **Stage**: `BUILD GAME COMPILE`
 - **Category**: `build_error`
 - **Language**: `asm`
-- **File**: `P:\c64u-antigravity-bridge\game_dev\dodgeball_88\dodgeball_88.asm`
+- **File**: `P:\c64u-studio\game_dev\dodgeball_88\dodgeball_88.asm`
 - **AI Context**: `agy | model=gemini-4-neon-high | effort=high`
 
 ### Diagnostics
 ```text
 building DODGEBALL  88: 1 steps
-  [asm] Output dir: P:\c64u-antigravity-bridge\game_dev\dodgeball_88
+  [asm] Output dir: P:\c64u-studio\game_dev\dodgeball_88
   [asm] parsing
   [asm] flex pass 1
   [asm] flex pass 2
   [asm] flex pass 3
   [asm] Output pass
-  [asm] Writing prg file: P:\c64u-antigravity-bridge\game_dev\dodgeball_88\dodgeball_88.prg
+  [asm] Writing prg file: P:\c64u-studio\game_dev\dodgeball_88\dodgeball_88.prg
   [asm] Memory Map
   [asm] ----------
   [asm] Default-segment:
@@ -269,19 +269,19 @@ game check found problems (see the [gamecheck] lines above)
 - **Stage**: `BUILD GAME COMPILE`
 - **Category**: `build_error`
 - **Language**: `asm`
-- **File**: `P:\c64u-antigravity-bridge\game_dev\dodgeball_88\dodgeball_88.asm`
+- **File**: `P:\c64u-studio\game_dev\dodgeball_88\dodgeball_88.asm`
 - **AI Context**: `agy | model=gemini-4-neon-high | effort=high`
 
 ### Diagnostics
 ```text
 building DODGEBALL  88: 1 steps
-  [asm] Output dir: P:\c64u-antigravity-bridge\game_dev\dodgeball_88
+  [asm] Output dir: P:\c64u-studio\game_dev\dodgeball_88
   [asm] parsing
   [asm] flex pass 1
   [asm] flex pass 2
   [asm] flex pass 3
   [asm] Output pass
-  [asm] Writing prg file: P:\c64u-antigravity-bridge\game_dev\dodgeball_88\dodgeball_88.prg
+  [asm] Writing prg file: P:\c64u-studio\game_dev\dodgeball_88\dodgeball_88.prg
   [asm] Memory Map
   [asm] ----------
   [asm] Default-segment:

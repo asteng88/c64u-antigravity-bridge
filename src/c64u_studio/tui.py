@@ -1,9 +1,9 @@
 """
-Backwards-compatible module shim for `c64u_bridge.tui`.
+Backwards-compatible module shim for `c64u_studio.tui`.
 
-The IDE hub has been renamed to **C64 Studio** (`c64u_bridge.c64_studio`).
+The IDE hub has been renamed to **C64 Studio** (`c64u_studio.c64_studio`).
 All classes, dialogs, helpers, and `main()` are re-exported here so existing
-scripts, entry points, monkeypatches, and imports (`from c64u_bridge.tui import ...`)
+scripts, entry points, monkeypatches, and imports (`from c64u_studio.tui import ...`)
 continue working without modification.
 """
 
