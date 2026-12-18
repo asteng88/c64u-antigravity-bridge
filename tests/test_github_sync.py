@@ -19,6 +19,9 @@ from c64u_bridge.c64_studio import C64StudioApp
 from c64u_bridge.github_sync import (
     GitFileChange,
     GitHubSyncManager,
+    find_studio_root,
+    is_studio_protected_folder,
+    is_studio_repo_root,
     normalize_github_remote_input,
     remote_url_to_https_web_url,
     sanitize_remote_url,
@@ -216,4 +219,102 @@ def test_studio_github_sync_window_end_to_end(tk_root, isolated_settings, tmp_pa
         check=True,
     )
     assert "First BASIC game upload from C64U Studio" in log.stdout
+    win.destroy()
+
+
+def test_github_sync_protects_studio_repo_and_isolates_user_programs(tmp_path: Path):
+    """GitHub Sync must ONLY manage user C64 programs — never C64U Studio itself."""
+    mgr = GitHubSyncManager()
+    studio_root = find_studio_root()
+    assert studio_root is not None
+    assert is_studio_repo_root(studio_root) is True
+    assert is_studio_protected_folder(studio_root) is True
+    assert is_studio_protected_folder(studio_root / "src" / "c64u_bridge") is True
+    assert is_studio_protected_folder(studio_root / "tests") is True
+    assert is_studio_protected_folder(studio_root / "game_dev") is True
+
+    # 1. Inspecting Studio root or internal folders NEVER exposes Studio's .git repo
+    st_root = mgr.inspect_repo(studio_root)
+    assert st_root.is_studio_protected is True
+    assert st_root.is_repo is False
+    assert st_root.root_dir is None
+    assert st_root.changes == []
+    assert "Protected" in st_root.friendly_headline()
+
+    # 2. All mutating actions refuse Studio folders cleanly
+    assert mgr.init_repository(studio_root).ok is False
+    assert mgr.connect_remote(studio_root, "https://github.com/example/other.git").ok is False
+    assert mgr.save_and_upload(studio_root, "should never commit studio", push=False).ok is False
+    assert mgr.pull_latest(studio_root).ok is False
+    assert mgr.create_and_switch_branch(studio_root, "oops-branch").ok is False
+    assert mgr.undo_last_unpushed_commit(studio_root).ok is False
+    with pytest.raises(PermissionError):
+        mgr.ensure_c64_gitignore(studio_root)
+
+    # 3. Simulated Studio checkout with a user game inside game_dev/my_shooter/:
+    #    - Enclosing Studio .git MUST be ignored
+    #    - User game MUST be allowed to init its own independent .git and push only its files
+    fake_studio = tmp_path / "fake_c64u_studio"
+    (fake_studio / "src" / "c64u_bridge").mkdir(parents=True)
+    (fake_studio / "src" / "c64u_bridge" / "c64_studio.py").write_text("# studio\n", encoding="utf-8")
+    (fake_studio / "pyproject.toml").write_text('[project]\nname = "c64u-bridge"\n', encoding="utf-8")
+    subprocess.run(["git", "init", "-b", "main"], cwd=fake_studio, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Studio Dev"], cwd=fake_studio, check=True)
+    subprocess.run(["git", "config", "user.email", "studio@local"], cwd=fake_studio, check=True)
+    subprocess.run(["git", "add", "."], cwd=fake_studio, check=True)
+    subprocess.run(["git", "commit", "-m", "Studio commit"], cwd=fake_studio, check=True, capture_output=True)
+
+    user_game = fake_studio / "game_dev" / "my_shooter"
+    user_game.mkdir(parents=True)
+    (user_game / "shooter.asm").write_text("* = $0810\n    rts\n", encoding="utf-8")
+
+    assert is_studio_repo_root(fake_studio) is True
+    assert is_studio_protected_folder(fake_studio) is True
+    assert is_studio_protected_folder(fake_studio / "game_dev") is True
+    assert is_studio_protected_folder(user_game) is False
+
+    # Before init: enclosing Studio .git is ignored, NOT inherited!
+    st_game0 = mgr.inspect_repo(user_game)
+    assert st_game0.is_studio_protected is False
+    assert st_game0.is_repo is False
+    assert st_game0.ignored_enclosing_studio_repo is True
+    assert st_game0.root_dir is None
+
+    # Init & commit inside user_game creates a dedicated repo tracking ONLY shooter.asm!
+    assert mgr.init_repository(user_game, create_gitignore=True).ok is True
+    assert mgr.configure_identity(user_game, "Game Dev", "dev@c64.local", scope="local").ok is True
+    st_game1 = mgr.inspect_repo(user_game)
+    assert st_game1.is_repo is True
+    assert st_game1.root_dir == user_game.resolve()
+    assert any(c.path == "shooter.asm" for c in st_game1.changes)
+    assert all("c64_studio.py" not in c.path for c in st_game1.changes)
+
+    save_res = mgr.save_and_upload(user_game, "Initial shooter game", push=False)
+    assert save_res.ok is True
+    assert mgr.inspect_repo(user_game).recent_commits[0].message == "Initial shooter game"
+    # Verify Studio's own commit log is completely untouched!
+    studio_log = subprocess.run(
+        ["git", "log", "--oneline", "-n", "1"],
+        cwd=fake_studio,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "Studio commit" in studio_log.stdout
+
+
+def test_github_sync_window_never_opens_studio_repo_when_no_file_loaded(tk_root, isolated_settings):
+    """Opening GitHub Sync with no user program loaded protects C64U Studio instead of showing Studio git."""
+    app = C64StudioApp(root=tk_root, skip_boot=True, start_maximized=False)
+    tk_root.update_idletasks()
+
+    win = app.action_open_github_sync()
+    tk_root.update_idletasks()
+    gh_ui = app._github_sync_win
+    assert gh_ui is not None
+    assert gh_ui.repo_status.is_studio_protected is True
+    assert gh_ui.repo_status.is_repo is False
+    assert gh_ui.repo_status.changes == []
+    assert "Protected" in gh_ui.headline_lbl.cget("text")
+    assert gh_ui.action_init_repo().ok is False
     win.destroy()

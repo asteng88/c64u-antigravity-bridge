@@ -29,6 +29,98 @@ from typing import List, Optional, Sequence, Tuple, Union
 # Files that should NEVER be silently auto-staged (protects C64U_PASSWORD & secrets)
 SECRET_FILENAMES = frozenset({".env", ".env.local", "id_rsa", "id_ed25519", "credentials.json"})
 
+# Subdirectories inside C64U Studio that belong to the IDE itself (not user C64 programs)
+STUDIO_INTERNAL_DIRS = frozenset({
+    "src",
+    "tests",
+    "tools",
+    "curated_core_docs",
+    "screenshots",
+    "icons",
+    "antigravity",
+    "build",
+    "dist",
+    ".agents",
+    ".github",
+    ".git",
+    ".venv",
+    ".pytest_cache",
+    "__pycache__",
+})
+
+# Parent container folders inside C64U Studio that hold multiple separate user programs
+STUDIO_CONTAINER_DIRS = frozenset({"game_dev", "examples"})
+
+
+def find_studio_root() -> Optional[Path]:
+    """Return the root directory of the C64U Studio installation if running from a source checkout."""
+    here = Path(__file__).resolve()
+    for parent in (here.parents[2] if len(here.parents) > 2 else here.parent, here.parent):
+        if (parent / "src" / "c64u_bridge" / "c64_studio.py").is_file():
+            return parent
+    return None
+
+
+def is_studio_repo_root(path: Union[Path, str]) -> bool:
+    """Return True if ``path`` is the C64U Studio application's own repository root."""
+    try:
+        resolved = Path(path).resolve()
+    except OSError:
+        return False
+    studio_root = find_studio_root()
+    if studio_root is not None and resolved == studio_root:
+        return True
+    # Also recognize any standalone clone of the C64U Studio repository
+    if (resolved / "src" / "c64u_bridge" / "c64_studio.py").is_file() and (resolved / "pyproject.toml").is_file():
+        return True
+    return False
+
+
+def is_studio_protected_folder(folder: Union[Path, str]) -> bool:
+    """
+    Return True if ``folder`` belongs to C64U Studio itself (root, internal IDE directories,
+    or the top-level ``game_dev``/``examples`` containers) rather than an individual user C64 program.
+
+    Individual project subfolders such as ``game_dev/my_game`` or any folder outside the
+    Studio installation return ``False`` so users can manage dedicated per-program Git repos.
+    """
+    try:
+        target = Path(folder).resolve()
+    except OSError:
+        return False
+    if target.is_file():
+        target = target.parent
+
+    if is_studio_repo_root(target):
+        return True
+
+    studio_root = find_studio_root()
+    if studio_root is not None:
+        try:
+            rel = target.relative_to(studio_root)
+        except ValueError:
+            # Outside the Studio install tree — check if it is inside another Studio clone's internals
+            for anc in target.parents:
+                if is_studio_repo_root(anc):
+                    studio_root = anc
+                    rel = target.relative_to(anc)
+                    break
+            else:
+                return False
+
+        parts = rel.parts
+        if not parts:
+            return True
+        top = parts[0].lower()
+        if top in STUDIO_INTERNAL_DIRS:
+            return True
+        # Protect the top-level `game_dev/` or `examples/` container itself,
+        # while allowing individual game/program folders inside them (e.g. `game_dev/my_game`).
+        if top in STUDIO_CONTAINER_DIRS and len(parts) == 1:
+            return True
+
+    return False
+
 DEFAULT_C64_GITIGNORE = """# C64U Studio & Python local secrets / build artifacts
 .env
 .env.local
@@ -121,6 +213,8 @@ class GitRepoStatus:
     branches: List[str] = field(default_factory=list)
     has_gitignore: bool = False
     has_uncommitted_env: bool = False
+    is_studio_protected: bool = False
+    ignored_enclosing_studio_repo: bool = False
 
     @property
     def has_remote(self) -> bool:
@@ -137,7 +231,17 @@ class GitRepoStatus:
         return self.remote_url or (self.root_dir.name if self.root_dir else self.folder.name)
 
     def friendly_headline(self) -> str:
+        if self.is_studio_protected:
+            return (
+                "Protected: GitHub Sync only manages your C64 programs/games — not C64U Studio itself. "
+                "Open a program or click 'Choose Folder...'."
+            )
         if not self.is_repo:
+            if self.ignored_enclosing_studio_repo:
+                return (
+                    f"'{self.folder.name}' does not have its own Git repo yet — "
+                    "initialize Git here to track ONLY your C64 program (separate from C64U Studio)."
+                )
             return "This folder is not connected to GitHub yet. Let's set it up in one click!"
         if not self.has_remote:
             return f"Local Git repo ready on branch '{self.branch}' — connect a GitHub repository to upload."
@@ -406,18 +510,44 @@ class GitHubSyncManager:
 
         return status
 
+    def _studio_guard(self, folder: Union[Path, str]) -> Optional[GitActionResult]:
+        """Refuse Git mutations targeting C64U Studio's own folder or internal source tree."""
+        if is_studio_protected_folder(folder):
+            return GitActionResult(
+                ok=False,
+                title="C64U Studio Folder Protected",
+                message="GitHub Sync only manages the C64 programs and games you create — never C64U Studio itself.",
+                friendly_hint="Open one of your C64 program files or click 'Choose Folder...' to pick a dedicated game/program folder.",
+            )
+        return None
+
     def inspect_repo(self, folder: Union[Path, str]) -> GitRepoStatus:
-        """Inspect ``folder`` and return a friendly ``GitRepoStatus`` snapshot."""
+        """
+        Inspect ``folder`` and return a friendly ``GitRepoStatus`` snapshot.
+
+        Enforces strict isolation from C64U Studio's own Git repository:
+        - Studio root / internal IDE folders are marked ``is_studio_protected=True`` and never exposed.
+        - User program folders nested inside the Studio directory (e.g. ``game_dev/my_game``) never
+          inherit the enclosing Studio ``.git`` repo; they must use their own per-program ``.git``.
+        """
         target = Path(folder).resolve()
         if target.is_file():
             target = target.parent
         rep = GitRepoStatus(folder=target)
+
+        if is_studio_protected_folder(target):
+            rep.is_studio_protected = True
+            return rep
 
         rc_top, out_top, _ = _run_cmd([self.git_bin, "rev-parse", "--show-toplevel"], cwd=target, timeout=8)
         if rc_top != 0 or not out_top.strip():
             return rep
 
         root = Path(out_top.strip()).resolve()
+        if is_studio_repo_root(root):
+            rep.ignored_enclosing_studio_repo = True
+            return rep
+
         rep.is_repo = True
         rep.root_dir = root
         rep.has_gitignore = (root / ".gitignore").is_file()
@@ -519,6 +649,20 @@ class GitHubSyncManager:
         scope: str = "local",
     ) -> GitActionResult:
         """Set Git author name & email (local to repo or global)."""
+        if scope == "local":
+            blocked = self._studio_guard(folder)
+            if blocked is not None:
+                return blocked
+            st = self.inspect_repo(folder)
+            if not st.is_repo or st.root_dir is None:
+                return GitActionResult(
+                    ok=False,
+                    title="Initialize Program Git First",
+                    message="Start Git in your program folder first before saving a per-project identity.",
+                )
+            cwd_target: Union[Path, str] = st.root_dir
+        else:
+            cwd_target = folder
         clean_name = name.strip()
         clean_email = email.strip()
         if not clean_name or not clean_email:
@@ -528,8 +672,8 @@ class GitHubSyncManager:
                 message="Please enter both your name and email address so GitHub can credit your saves.",
             )
         flag = "--global" if scope == "global" else "--local"
-        rc1, out1, err1 = _run_cmd([self.git_bin, "config", flag, "user.name", clean_name], cwd=folder)
-        rc2, out2, err2 = _run_cmd([self.git_bin, "config", flag, "user.email", clean_email], cwd=folder)
+        rc1, out1, err1 = _run_cmd([self.git_bin, "config", flag, "user.name", clean_name], cwd=cwd_target)
+        rc2, out2, err2 = _run_cmd([self.git_bin, "config", flag, "user.email", clean_email], cwd=cwd_target)
         if rc1 == 0 and rc2 == 0:
             return GitActionResult(
                 ok=True,
@@ -544,6 +688,10 @@ class GitHubSyncManager:
         target = Path(folder).resolve()
         if target.is_file():
             target = target.parent
+        if is_studio_protected_folder(target):
+            raise PermissionError(
+                "Refusing to modify .gitignore inside C64U Studio's own folder; select your C64 program folder instead."
+            )
         gi = target / ".gitignore"
         if not gi.exists():
             gi.write_text(DEFAULT_C64_GITIGNORE, encoding="utf-8")
@@ -557,6 +705,9 @@ class GitHubSyncManager:
         default_branch: str = "main",
     ) -> GitActionResult:
         """Initialize a new Git repository in ``folder`` on branch ``main``."""
+        blocked = self._studio_guard(folder)
+        if blocked is not None:
+            return blocked
         target = Path(folder).resolve()
         if target.is_file():
             target = target.parent
@@ -593,6 +744,9 @@ class GitHubSyncManager:
         default_owner: Optional[str] = None,
     ) -> GitActionResult:
         """Connect (or update) the GitHub repository URL for this project."""
+        blocked = self._studio_guard(folder)
+        if blocked is not None:
+            return blocked
         url = normalize_github_remote_input(remote_url, default_owner=default_owner)
         if not url:
             return GitActionResult(
@@ -636,6 +790,9 @@ class GitHubSyncManager:
         description: str = "Created with C64U Studio for Commodore 64 Ultimate",
     ) -> GitActionResult:
         """Create a brand-new GitHub repository using the signed-in ``gh`` CLI and link ``origin``."""
+        blocked = self._studio_guard(folder)
+        if blocked is not None:
+            return blocked
         clean_name = re.sub(r"[^A-Za-z0-9_.-]+", "-", repo_name.strip()).strip("-")
         if not clean_name:
             return GitActionResult(
@@ -698,12 +855,21 @@ class GitHubSyncManager:
           2. Creates a commit with ``message`` (if there are staged changes).
           3. Pushes to GitHub (automatically setting upstream ``-u`` on first upload).
         """
+        blocked = self._studio_guard(folder)
+        if blocked is not None:
+            return blocked
         status = self.inspect_repo(folder)
         if not status.is_repo or status.root_dir is None:
             return GitActionResult(
                 ok=False,
                 title="Folder Not Initialized",
                 message="Start Git and connect a GitHub repository first before uploading.",
+            )
+        if is_studio_repo_root(status.root_dir):
+            return self._studio_guard(status.root_dir) or GitActionResult(
+                ok=False,
+                title="C64U Studio Folder Protected",
+                message="Refusing to commit or upload C64U Studio's own repository.",
             )
         root = status.root_dir
         rem = remote_name or status.remote_name or "origin"
@@ -803,6 +969,9 @@ class GitHubSyncManager:
 
     def pull_latest(self, folder: Union[Path, str], *, remote_name: Optional[str] = None) -> GitActionResult:
         """Safely download latest changes from GitHub using ``--rebase --autostash``."""
+        blocked = self._studio_guard(folder)
+        if blocked is not None:
+            return blocked
         status = self.inspect_repo(folder)
         if not status.is_repo or status.root_dir is None:
             return GitActionResult(ok=False, title="Not a Git Repository", message="Initialize or open a Git project first.")
@@ -864,6 +1033,9 @@ class GitHubSyncManager:
 
     def create_and_switch_branch(self, folder: Union[Path, str], branch_name: str) -> GitActionResult:
         """Create and switch to a new safe branch (e.g. ``try-new-level``)."""
+        blocked = self._studio_guard(folder)
+        if blocked is not None:
+            return blocked
         clean = re.sub(r"[^A-Za-z0-9._/-]+", "-", branch_name.strip()).strip("-/")
         if not clean:
             return GitActionResult(ok=False, title="Branch Name Needed", message="Enter a short branch name like 'try-new-music'.")
@@ -882,6 +1054,9 @@ class GitHubSyncManager:
 
     def switch_branch(self, folder: Union[Path, str], branch_name: str) -> GitActionResult:
         """Switch to an existing local branch."""
+        blocked = self._studio_guard(folder)
+        if blocked is not None:
+            return blocked
         status = self.inspect_repo(folder)
         if not status.is_repo or status.root_dir is None:
             return GitActionResult(ok=False, title="Not a Git Repository", message="Start Git in this folder first.")
@@ -900,6 +1075,9 @@ class GitHubSyncManager:
         Safely undo the last local commit ONLY if it has not been uploaded to GitHub yet.
         Uses ``git reset --soft HEAD~1`` so all file edits remain completely intact!
         """
+        blocked = self._studio_guard(folder)
+        if blocked is not None:
+            return blocked
         status = self.inspect_repo(folder)
         if not status.is_repo or status.root_dir is None:
             return GitActionResult(ok=False, title="Not a Git Repository", message="No local Git history found.")

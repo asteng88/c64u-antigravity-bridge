@@ -30,8 +30,11 @@ from .github_sync import (
     GitFileChange,
     GitHubSyncManager,
     GitRepoStatus,
+    find_studio_root,
+    is_studio_protected_folder,
     suggest_commit_message,
 )
+from .project import find_manifest
 from .ide_tools_windows import _make_btn, _palette_for_parent
 from .modern_ui import HAS_MODERNTTK, StudioScrollbar
 
@@ -59,8 +62,16 @@ class GitHubSyncWindow:
         if loaded is not None:
             p = Path(loaded).resolve()
             folder = p.parent if p.is_file() else p
-            if folder.is_dir():
+            if folder.is_dir() and not is_studio_protected_folder(folder):
+                manifest = find_manifest(p)
+                if manifest is not None and not is_studio_protected_folder(manifest.parent):
+                    return manifest.parent.resolve()
                 return folder
+        studio_root = find_studio_root()
+        if studio_root is not None:
+            game_dev = studio_root / "game_dev"
+            if game_dev.is_dir():
+                return game_dev.resolve()
         return Path.cwd().resolve()
 
     def show(self, folder: Optional[Path] = None) -> tk.Toplevel:
@@ -681,12 +692,22 @@ class GitHubSyncWindow:
 
         self.env_lbl.configure(text=env.friendly_summary())
         shown_dir = st.root_dir or self.current_folder
-        self.folder_lbl.configure(text=f"Project Folder: {shown_dir}")
-        self.headline_lbl.configure(text=st.friendly_headline())
-        self.btn_open_github.configure(state=tk.NORMAL if st.web_url else tk.DISABLED)
-        self.branch_pill_lbl.configure(
-            text=f"Branch: {st.branch}  |  {st.repo_slug}" if st.is_repo else "Not connected yet"
+        self.folder_lbl.configure(text=f"Program Folder: {shown_dir}")
+        self.headline_lbl.configure(
+            text=st.friendly_headline(),
+            fg=pal["warning"] if st.is_studio_protected else pal["fg"],
         )
+        self.btn_open_github.configure(state=tk.NORMAL if st.web_url else tk.DISABLED)
+        if st.is_studio_protected:
+            pill_txt = "Studio Protected — Pick a C64 Program Folder"
+            pill_fg = pal["warning"]
+        elif st.is_repo:
+            pill_txt = f"Branch: {st.branch}  |  {st.repo_slug}"
+            pill_fg = pal["success"]
+        else:
+            pill_txt = "Program not connected to Git yet"
+            pill_fg = pal["muted"]
+        self.branch_pill_lbl.configure(text=pill_txt, fg=pill_fg)
 
         # Sync identity & remote inputs
         if not self.author_name_var.get().strip() and env.user_name:
@@ -695,10 +716,32 @@ class GitHubSyncWindow:
             self.author_email_var.set(env.user_email)
         if st.remote_url and not self.remote_url_var.get().strip():
             self.remote_url_var.set(st.remote_url)
-        self.new_repo_name_var.set(shown_dir.name)
+        if not st.is_studio_protected:
+            self.new_repo_name_var.set(shown_dir.name)
+        else:
+            self.new_repo_name_var.set("")
         self.gitignore_status_lbl.configure(
-            text="✓ Safe .gitignore already present" if st.has_gitignore else "No .gitignore yet (recommended)"
+            text=(
+                "Protected: select a C64 program folder first"
+                if st.is_studio_protected
+                else ("✓ Safe .gitignore already present" if st.has_gitignore else "No .gitignore yet (recommended)")
+            )
         )
+
+        if st.is_studio_protected:
+            self._set_feedback(
+                "C64U Studio Folder Protected",
+                "GitHub Sync only tracks the C64 programs and games you build inside C64U Studio — never C64U Studio itself. "
+                "Open a game/program file or click 'Choose Folder...' above to pick your program's folder.",
+                ok=False,
+            )
+        elif st.ignored_enclosing_studio_repo and not st.is_repo:
+            self._set_feedback(
+                f"Dedicated Git Repo for '{shown_dir.name}'",
+                "C64U Studio's own repository is safely ignored here. Initializing Git in this folder will create a "
+                "standalone repository that tracks ONLY your C64 program.",
+                ok=None,
+            )
 
         # Populate file checklist
         for child in self.files_inner.winfo_children():
@@ -715,17 +758,28 @@ class GitHubSyncWindow:
             self.secret_warn_lbl.pack_forget()
 
         if not st.changes:
+            empty_msg = (
+                "C64U Studio's own folder is protected. Click 'Choose Folder...' above to open one of your C64 program folders."
+                if st.is_studio_protected
+                else "No edited files right now — your working folder is clean!"
+            )
             tk.Label(
                 self.files_inner,
-                text="No edited files right now — your working folder is clean!",
+                text=empty_msg,
                 font=(pal["ui_font"], 9),
                 bg=pal["editor_bg"],
-                fg=pal["success"],
+                fg=pal["warning"] if st.is_studio_protected else pal["success"],
                 padx=10,
                 pady=12,
                 anchor="w",
+                wraplength=360,
+                justify=tk.LEFT,
             ).pack(fill=tk.X)
-            self._set_diff_text("All tracked files match your latest save.")
+            self._set_diff_text(
+                "Choose a C64 game or program folder to inspect and publish your code."
+                if st.is_studio_protected
+                else "All tracked files match your latest save."
+            )
         else:
             for ch in st.changes:
                 var = tk.BooleanVar(master=self.win, value=not ch.is_secret_risk)
@@ -833,7 +887,14 @@ class GitHubSyncWindow:
     # -----------------------------------------------------------------------
 
     def action_choose_folder(self) -> None:
-        chosen = filedialog.askdirectory(initialdir=str(self.current_folder), title="Choose Project Folder for GitHub")
+        start_dir = self.current_folder
+        studio_root = find_studio_root()
+        if studio_root is not None and start_dir == studio_root and (studio_root / "game_dev").is_dir():
+            start_dir = studio_root / "game_dev"
+        chosen = filedialog.askdirectory(
+            initialdir=str(start_dir),
+            title="Choose Your C64 Program / Game Folder for GitHub",
+        )
         if chosen:
             self.current_folder = Path(chosen).resolve()
             self.remote_url_var.set("")
@@ -859,7 +920,15 @@ class GitHubSyncWindow:
         return res
 
     def action_create_gitignore(self) -> None:
-        gi = self.manager.ensure_c64_gitignore(self.repo_status.root_dir or self.current_folder)
+        target = self.repo_status.root_dir or self.current_folder
+        if is_studio_protected_folder(target):
+            self._set_feedback(
+                "C64U Studio Folder Protected",
+                "Cannot create or modify .gitignore inside C64U Studio itself. Choose one of your C64 program folders first.",
+                ok=False,
+            )
+            return
+        gi = self.manager.ensure_c64_gitignore(target)
         self._set_feedback(
             "Safe C64 .gitignore Ready",
             f"Protected .env secrets and temporary build files in {gi.name}.",
