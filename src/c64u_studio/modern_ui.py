@@ -25,26 +25,76 @@ from .platform_ui import default_ui_font
 
 
 def _import_modernttk():
+    # In frozen standalone builds, prefer the bundled vendored copy first so the
+    # packaged app is 100% deterministic and self-contained.
+    if getattr(sys, "frozen", False):
+        try:
+            from ._vendor import modernttk as _mtk
+            return _mtk
+        except ImportError:
+            pass
+        try:
+            import modernttk as _mtk
+            return _mtk
+        except ImportError:
+            return None
+
+    # 1. Explicit developer override via MODERNTTK_PATH
+    env_path = os.getenv("MODERNTTK_PATH", "").strip()
+    if env_path:
+        cand = Path(env_path)
+        if (cand / "modernttk" / "__init__.py").is_file():
+            s = str(cand)
+            if s not in sys.path:
+                sys.path.insert(0, s)
+            try:
+                import modernttk as _mtk
+                return _mtk
+            except ImportError:
+                pass
+
+    # 2. Externally installed modernttk package (if explicitly installed in the venv)
     try:
         import modernttk as _mtk
         return _mtk
     except ImportError:
-        candidates = [
-            Path(os.getenv("MODERNTTK_PATH", "")) if os.getenv("MODERNTTK_PATH") else None,
-            Path(__file__).resolve().parents[3] / "ModernTtk",
-            Path("p:/ModernTtk") if os.name == "nt" else None,
-        ]
-        for cand in candidates:
-            if cand and (cand / "modernttk" / "__init__.py").is_file():
-                s = str(cand)
-                if s not in sys.path:
-                    sys.path.insert(0, s)
-                try:
-                    import modernttk as _mtk
-                    return _mtk
-                except ImportError:
-                    continue
-        return None
+        pass
+
+    # 3. Local sibling developer checkout (../ModernTtk)
+    candidates = [
+        Path(__file__).resolve().parents[3] / "ModernTtk",
+        Path("p:/ModernTtk") if os.name == "nt" else None,
+    ]
+    for cand in candidates:
+        if cand and (cand / "modernttk" / "__init__.py").is_file():
+            s = str(cand)
+            if s not in sys.path:
+                sys.path.insert(0, s)
+            try:
+                import modernttk as _mtk
+                return _mtk
+            except ImportError:
+                continue
+
+    # 4. Bundled vendored ModernTtk shipped inside every C64U Studio distribution
+    try:
+        from ._vendor import modernttk as _mtk
+        return _mtk
+    except ImportError:
+        pass
+
+    vendor_root = Path(__file__).resolve().parent / "_vendor"
+    if (vendor_root / "modernttk" / "__init__.py").is_file():
+        s = str(vendor_root)
+        if s not in sys.path:
+            sys.path.insert(0, s)
+        try:
+            import modernttk as _mtk
+            return _mtk
+        except ImportError:
+            pass
+
+    return None
 
 
 mtk = _import_modernttk()

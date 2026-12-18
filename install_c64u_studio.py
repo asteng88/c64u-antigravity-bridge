@@ -43,6 +43,7 @@ GITHUB_REPO = os.getenv("C64_STUDIO_GITHUB_REPO", "asteng88/c64u-studio")
 GITHUB_LATEST_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_REPO_GIT_URL = f"https://github.com/{GITHUB_REPO}.git"
 GITHUB_MAIN_ZIP_URL = f"https://github.com/{GITHUB_REPO}/archive/refs/heads/main.zip"
+MODERNTTK_GITHUB_ZIP_URL = "https://github.com/asteng88/ModernTtk/archive/refs/heads/main.zip"
 KICKASS_DOWNLOAD_URL = "http://theweb.dk/KickAssembler/KickAssembler.zip"
 OSCAR64_RELEASES_API = "https://api.github.com/repos/drmortalwombat/oscar64/releases/latest"
 OSCAR64_GIT_URL = "https://github.com/drmortalwombat/oscar64.git"
@@ -540,11 +541,20 @@ def install_c64u_studio(
             [str(venv_py), "-m", "pip", "install", "httpx>=0.24.0", "pillow>=10.0.0", "pydantic>=2.0.0", "pyftpdlib>=2.2.0"],
             check=True,
         )
+        bundled_modernttk = install_dir / "src" / "c64u_studio" / "_vendor" / "modernttk" / "__init__.py"
         if modernttk_source:
+            print(f"  Installing ModernTtk from custom source: {modernttk_source}...")
             subprocess.run([str(venv_py), "-m", "pip", "install", modernttk_source], check=False)
+        elif bundled_modernttk.is_file():
+            print("  Using bundled ModernTtk UI library (included with C64U Studio).")
         else:
-            # Try PyPI modernttk cleanly (falls back gracefully to Retro C64 Mode if unavailable)
-            subprocess.run([str(venv_py), "-m", "pip", "install", "modernttk>=0.2.0"], check=False)
+            print("  Installing ModernTtk UI library from GitHub...")
+            mtk_res = subprocess.run(
+                [str(venv_py), "-m", "pip", "install", MODERNTTK_GITHUB_ZIP_URL],
+                check=False,
+            )
+            if mtk_res.returncode != 0:
+                print("  Note: ModernTtk GitHub install did not complete; C64U Studio will fall back to Retro Mode.")
         subprocess.run([str(venv_py), "-m", "pip", "install", "--no-deps", "--no-build-isolation", str(install_dir)], check=True)
 
         launcher_sh = install_dir / "c64u-studio.sh"
@@ -584,25 +594,24 @@ def install_toolchains(install_dir: Path, plat: PlatformInfo, *, dry_run: bool =
     if osc_bin.is_file():
         print(f"  Oscar64 already present: {osc_bin}")
     elif plat.os_name in ("linux", "macos") and shutil.which("git") and shutil.which("make") and (shutil.which("g++") or shutil.which("clang++")):
-        build_src = osc_dir / "_src"
         try:
-            if build_src.exists():
-                shutil.rmtree(build_src)
-            print(f"  Building native Oscar64 for {plat.os_name}...")
-            subprocess.run(["git", "clone", "--depth", "1", OSCAR64_GIT_URL, str(build_src)], check=True)
-            subprocess.run(["make", "-C", str(build_src / "make"), "-j"], check=True)
-            built = next((p for p in build_src.rglob("oscar64") if p.is_file()), None)
-            if built is not None:
-                osc_bin.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(built, osc_bin)
-                osc_bin.chmod(osc_bin.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-                if (build_src / "include").is_dir() and not (osc_dir / "include").is_dir():
-                    shutil.copytree(build_src / "include", osc_dir / "include")
-                print(f"  Built native Oscar64: {osc_bin}")
+            with tempfile.TemporaryDirectory(prefix="c64u_oscar64_", ignore_cleanup_errors=True) as tmp_osc:
+                build_src = Path(tmp_osc) / "oscar64"
+                print(f"  Building native Oscar64 for {plat.os_name}...")
+                subprocess.run(["git", "clone", "--depth", "1", OSCAR64_GIT_URL, str(build_src)], check=True)
+                subprocess.run(["make", "-C", str(build_src / "make"), "-j"], check=True)
+                built = next((p for p in build_src.rglob("oscar64") if p.is_file() and os.access(p, os.X_OK)), None)
+                if built is None:
+                    built = next((p for p in build_src.rglob("oscar64") if p.is_file()), None)
+                if built is not None:
+                    osc_bin.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(built, osc_bin)
+                    osc_bin.chmod(osc_bin.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+                    if (build_src / "include").is_dir() and not (osc_dir / "include").is_dir():
+                        shutil.copytree(build_src / "include", osc_dir / "include")
+                    print(f"  Built native Oscar64: {osc_bin}")
         except Exception as exc:
             print(f"  Note: Native Oscar64 build skipped ({exc}). You can install it later via C64U-Studio-Setup.")
-        finally:
-            shutil.rmtree(build_src, ignore_errors=True)
 
     # 3. Register bundled PetMe64.ttf font on Linux / macOS
     font_candidates = [
@@ -751,7 +760,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if plat.os_name == "windows":
         print(f"  Launch from Start Menu or: {install_dir / 'C64U-Studio.exe'} (or C64U-Studio.bat)")
     elif plat.os_name == "linux":
-        print(f"  Launch from Applications Menu -> C64U Studio, or run: c64u-studio")
+        print("  Launch from Applications Menu -> C64U Studio")
+        print(f"  Or run from any terminal: c64u-studio  (installed in {install_dir})")
     else:
         print(f"  Launch from ~/Applications/C64U-Studio.command or: {install_dir / 'c64u-studio.sh'}")
     print("========================================================================")

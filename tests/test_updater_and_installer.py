@@ -332,3 +332,74 @@ def test_standalone_installer_platform_planning_and_dry_run(tmp_path: Path) -> N
     installer.extract_archive_flattened(zpath, out_dir)
     assert (out_dir / "VERSION").read_text(encoding="utf-8").strip() == "0.3.0"
     assert (out_dir / "C64U-Studio").read_text(encoding="utf-8") == "BIN"
+
+
+def test_vendored_modernttk_is_bundled_and_importable(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    import build_exe
+    from c64u_studio import modern_ui
+    from c64u_studio._vendor import modernttk as vendored_mtk
+
+    assert getattr(vendored_mtk, "__version__", "")
+    assert len(vendored_mtk.AVAILABLE_ICONS) >= 700
+    assert build_exe.VENDOR_MODERNTTK_ATLAS.is_file()
+
+    # Frozen builds must resolve directly to the bundled vendored copy
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    loaded = modern_ui._import_modernttk()
+    assert loaded is vendored_mtk
+
+    # PyInstaller config must include Pillow's Tk bridge hidden imports + vendored ModernTtk
+    assert "PIL._tkinter_finder" in build_exe.HIDDEN_IMPORTS
+    assert "PIL._imagingtk" in build_exe.HIDDEN_IMPORTS
+    assert "c64u_studio._vendor.modernttk" in build_exe.HIDDEN_IMPORTS
+
+    # pyproject.toml must not require an unpublished PyPI modernttk package
+    pyproject = (Path(__file__).resolve().parent.parent / "pyproject.toml").read_text(encoding="utf-8")
+    assert '"modernttk' not in pyproject
+    assert "_vendor/modernttk/_icon_atlas.bin" in pyproject
+
+
+def test_installer_uses_bundled_modernttk_or_github_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plat = installer.PlatformInfo(os_name="linux", arch="x64", distro_id="fedora", pkg_manager="dnf")
+
+    def _run_case(include_vendor: bool) -> list[list[str]]:
+        dest = tmp_path / ("with_vendor" if include_vendor else "legacy_no_vendor")
+        zip_buf = io.BytesIO()
+        with zipfile.ZipFile(zip_buf, "w") as zf:
+            zf.writestr("c64u-studio-main/pyproject.toml", "[project]\nname='c64u-studio'\nversion='0.2.3'\n")
+            zf.writestr("c64u-studio-main/src/c64u_studio/__init__.py", "__version__ = '0.2.3'\n")
+            if include_vendor:
+                zf.writestr(
+                    "c64u-studio-main/src/c64u_studio/_vendor/modernttk/__init__.py",
+                    "__version__ = '0.2.0'\n",
+                )
+        zip_bytes = zip_buf.getvalue()
+
+        def _fake_download(url: str, target: Path, **_kw):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(zip_bytes)
+            return target
+
+        ran_cmds: list[list[str]] = []
+
+        def _fake_run(cmd, **_kw):
+            ran_cmds.append([str(c) for c in cmd])
+            return mock.Mock(returncode=0)
+
+        monkeypatch.setattr(installer, "fetch_latest_release", lambda: None)
+        monkeypatch.setattr(installer, "download_verified", _fake_download)
+        monkeypatch.setattr(installer.subprocess, "run", _fake_run)
+
+        installer.install_c64u_studio(dest, plat, from_source=True)
+        return ran_cmds
+
+    cmds_bundled = _run_case(include_vendor=True)
+    assert not any("modernttk" in " ".join(c).lower() for c in cmds_bundled)
+
+    cmds_legacy = _run_case(include_vendor=False)
+    assert any(installer.MODERNTTK_GITHUB_ZIP_URL in c for c in cmds_legacy)
+    assert not any("modernttk>=0.2.0" in " ".join(c) for c in cmds_legacy)

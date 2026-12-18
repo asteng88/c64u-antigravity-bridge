@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "c64u-studio"
-version = "0.2.3"
+version = "0.3.0"
 description = "Commodore 64 Ultimate (C64U) Multi-Language IDE, Sprite Studio, and AI Hardware Development Suite for 6502 assembly, C (Oscar64), Python, BASIC, and SID."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -38,7 +38,6 @@ classifiers = [
 ]
 dependencies = [
     "httpx>=0.24.0",
-    "modernttk>=0.2.0",
     "pillow>=10.0.0",
     "pydantic>=2.0.0",
     "pyftpdlib>=2.2.0",
@@ -61,3 +60,11 @@ c64u-studio = "c64u_studio.c64_studio:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/c64u_studio"]
+artifacts = [
+    "src/c64u_studio/_vendor/modernttk/_icon_atlas.bin",
+]
+
+[tool.hatch.build.targets.sdist]
+artifacts = [
+    "src/c64u_studio/_vendor/modernttk/_icon_atlas.bin",
+]

@@ -37,6 +37,7 @@ ENV/
 *.vs
 *.sym
 *.bin
+!src/c64u_studio/_vendor/modernttk/_icon_atlas.bin
 
 # Testing / IDE
 .pytest_cache/

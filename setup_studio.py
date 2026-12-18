@@ -17,6 +17,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import urllib.request
 import urllib.error
 import zipfile
@@ -145,7 +146,7 @@ ADOPTIUM_JRE17_WIN64_URL = (
 OSCAR64_RELEASES_API = "https://api.github.com/repos/drmortalwombat/oscar64/releases/latest"
 C64_STUDIO_GITHUB_REPO = os.getenv("C64_STUDIO_GITHUB_REPO", "asteng88/c64u-studio")
 VERSION_STAMP_FILE = ".c64_studio_version"
-APP_VERSION = "0.2.3"
+APP_VERSION = "0.3.0"
 
 
 def _parse_version(version_str: str) -> Tuple[int, ...]:
@@ -389,36 +390,33 @@ def _build_oscar64_from_source(target_dir: Path) -> Optional[Path]:
     """Build native oscar64 from upstream source on Linux/macOS using git + make + g++."""
     if not (shutil.which("git") and shutil.which("make") and (shutil.which("g++") or shutil.which("clang++"))):
         return None
-    build_src = target_dir / "_src"
     try:
-        if build_src.exists():
-            shutil.rmtree(build_src)
-        target_dir.mkdir(parents=True, exist_ok=True)
-        print(f"  {Style.CYAN}-> Building native oscar64 from source for {platform.system()}...{Style.RESET}")
-        subprocess.run(
-            ["git", "clone", "--depth", "1", "https://github.com/drmortalwombat/oscar64.git", str(build_src)],
-            check=True,
-        )
-        subprocess.run(["make", "-C", str(build_src / "make"), "-j"], check=True)
-        built_bin = build_src / "build" / "oscar64"
-        if not built_bin.is_file():
-            matches = list(build_src.rglob("oscar64"))
-            built_bin = next((m for m in matches if m.is_file()), built_bin)
-        if not built_bin.is_file():
-            return None
-        bin_dir = target_dir / "bin"
-        bin_dir.mkdir(parents=True, exist_ok=True)
-        dst_bin = bin_dir / "oscar64"
-        shutil.copy2(built_bin, dst_bin)
-        dst_bin.chmod(dst_bin.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-        if (build_src / "include").is_dir() and not (target_dir / "include").is_dir():
-            shutil.copytree(build_src / "include", target_dir / "include")
-        shutil.rmtree(build_src, ignore_errors=True)
-        print(f"  {Style.GREEN}[OK] Built native Oscar64 binary at: {dst_bin}{Style.RESET}")
-        return dst_bin.resolve()
+        with tempfile.TemporaryDirectory(prefix="c64u_oscar64_", ignore_cleanup_errors=True) as tmp_osc:
+            build_src = Path(tmp_osc) / "oscar64"
+            target_dir.mkdir(parents=True, exist_ok=True)
+            print(f"  {Style.CYAN}-> Building native oscar64 from source for {platform.system()}...{Style.RESET}")
+            subprocess.run(
+                ["git", "clone", "--depth", "1", "https://github.com/drmortalwombat/oscar64.git", str(build_src)],
+                check=True,
+            )
+            subprocess.run(["make", "-C", str(build_src / "make"), "-j"], check=True)
+            built_bin = build_src / "build" / "oscar64"
+            if not built_bin.is_file():
+                matches = list(build_src.rglob("oscar64"))
+                built_bin = next((m for m in matches if m.is_file()), built_bin)
+            if not built_bin.is_file():
+                return None
+            bin_dir = target_dir / "bin"
+            bin_dir.mkdir(parents=True, exist_ok=True)
+            dst_bin = bin_dir / "oscar64"
+            shutil.copy2(built_bin, dst_bin)
+            dst_bin.chmod(dst_bin.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+            if (build_src / "include").is_dir() and not (target_dir / "include").is_dir():
+                shutil.copytree(build_src / "include", target_dir / "include")
+            print(f"  {Style.GREEN}[OK] Built native Oscar64 binary at: {dst_bin}{Style.RESET}")
+            return dst_bin.resolve()
     except Exception as exc:
         print(f"  {Style.YELLOW}! Source build of Oscar64 did not complete: {exc}{Style.RESET}")
-        shutil.rmtree(build_src, ignore_errors=True)
         return None
 
 

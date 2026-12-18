@@ -24,6 +24,9 @@ ICONS_DIR = REPO_ROOT / "icons"
 SCREENSHOTS_MANUAL_DIR = REPO_ROOT / "screenshots" / "manual"
 USER_MANUAL_FILE = REPO_ROOT / "USER_MANUAL.md"
 VERSION_FILE = REPO_ROOT / "VERSION"
+VENDOR_MODERNTTK_DIR = REPO_ROOT / "src" / "c64u_studio" / "_vendor" / "modernttk"
+VENDOR_MODERNTTK_ATLAS = VENDOR_MODERNTTK_DIR / "_icon_atlas.bin"
+VENDOR_MODERNTTK_LICENSE = VENDOR_MODERNTTK_DIR / "LICENSE"
 SIBLING_MODERNTTK = REPO_ROOT.parent / "ModernTtk"
 
 IS_WIN = sys.platform == "win32"
@@ -41,13 +44,17 @@ STUDIO_ICNS = ICONS_DIR / "c64u_studio.icns"
 HIDDEN_IMPORTS = [
     "PIL.Image",
     "PIL.ImageTk",
+    "PIL._tkinter_finder",
+    "PIL._imagingtk",
     "PIL.ImageDraw",
     "PIL.ImageFont",
     "PIL.ImageFilter",
     "PIL.ImageGrab",
+    "PIL.ImageOps",
+    "PIL.ImageChops",
     "httpx",
     "pydantic",
-    "modernttk",
+    "c64u_studio._vendor.modernttk",
     "runpy",
     "http.server",
     "socketserver",
@@ -116,14 +123,18 @@ def build_studio(py_exe: str, dist_root: Path) -> None:
         "--collect-submodules",
         "c64u_studio",
         "--collect-submodules",
+        "c64u_studio._vendor.modernttk",
+        "--collect-submodules",
         "pyftpdlib",
-        "--collect-all",
-        "modernttk",
         "--add-data",
         f"{ASSETS_DIR}{sep}c64u_studio/assets",
     ]
+    if VENDOR_MODERNTTK_ATLAS.is_file():
+        cmd.extend(["--add-data", f"{VENDOR_MODERNTTK_ATLAS}{sep}c64u_studio/_vendor/modernttk"])
+    if VENDOR_MODERNTTK_LICENSE.is_file():
+        cmd.extend(["--add-data", f"{VENDOR_MODERNTTK_LICENSE}{sep}c64u_studio/_vendor/modernttk"])
     if SIBLING_MODERNTTK.is_dir():
-        cmd.extend(["--paths", str(SIBLING_MODERNTTK)])
+        cmd.extend(["--paths", str(SIBLING_MODERNTTK), "--collect-all", "modernttk"])
     if USER_MANUAL_FILE.is_file():
         cmd.extend(["--add-data", f"{USER_MANUAL_FILE}{sep}."])
     if VERSION_FILE.is_file():
@@ -141,6 +152,14 @@ def build_studio(py_exe: str, dist_root: Path) -> None:
     cmd.append(str(entry))
 
     _run(cmd)
+
+    # Sanity-verify that the vendored ModernTtk icon atlas was bundled into the output
+    if IS_MAC:
+        atlas_out = dist_root / "C64U-Studio.app" / "Contents" / "Frameworks" / "c64u_studio" / "_vendor" / "modernttk" / "_icon_atlas.bin"
+    else:
+        atlas_out = dist_root / "C64U-Studio" / "_internal" / "c64u_studio" / "_vendor" / "modernttk" / "_icon_atlas.bin"
+    if not atlas_out.is_file():
+        raise RuntimeError(f"Post-build check failed: bundled ModernTtk icon atlas missing at {atlas_out}")
 
 
 def build_setup(py_exe: str, app_dist_dir: Path) -> None:
