@@ -13,8 +13,10 @@ import json
 import os
 import platform
 import shutil
+import stat
 import subprocess
 import sys
+import tarfile
 import urllib.request
 import urllib.error
 import zipfile
@@ -267,40 +269,105 @@ def find_local_java_bin(project_root: Path) -> Optional[Path]:
     return None
 
 
+def _extract_tar_flattened(tar_bytes: bytes, target_dir: Path) -> None:
+    """Extract a .tar.gz / .tar archive into target_dir, flattening a single top-level folder."""
+    target_dir.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:*") as tf:
+        members = tf.getmembers()
+        top_dirs = {m.name.split("/", 1)[0] for m in members if m.name and not m.name.startswith(".")}
+        strip_prefix = f"{next(iter(top_dirs))}/" if len(top_dirs) == 1 else ""
+        for m in members:
+            rel_name = m.name
+            if strip_prefix and rel_name.startswith(strip_prefix):
+                rel_name = rel_name[len(strip_prefix):]
+            if not rel_name or rel_name in (".", "..") or rel_name.startswith("/") or ".." in Path(rel_name).parts:
+                continue
+            dest = target_dir / rel_name
+            if m.isdir():
+                dest.mkdir(parents=True, exist_ok=True)
+            elif m.isfile():
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                extracted = tf.extractfile(m)
+                if extracted is not None:
+                    dest.write_bytes(extracted.read())
+                    if m.mode:
+                        try:
+                            dest.chmod(m.mode & 0o777)
+                        except OSError:
+                            pass
+
+
+def _adoptium_jre_url() -> Optional[Tuple[str, bool]]:
+    """Return ``(download_url, is_tar_gz)`` for Eclipse Temurin JRE 17 on the current OS/arch."""
+    sys_name = platform.system()
+    mach = platform.machine().lower()
+    arch = "aarch64" if mach in ("arm64", "aarch64") else "x64"
+    if sys_name == "Windows":
+        return (
+            f"https://api.adoptium.net/v3/binary/latest/17/ga/windows/{arch}/jre/hotspot/normal/eclipse",
+            False,
+        )
+    if sys_name == "Linux":
+        return (
+            f"https://api.adoptium.net/v3/binary/latest/17/ga/linux/{arch}/jre/hotspot/normal/eclipse",
+            True,
+        )
+    if sys_name == "Darwin":
+        return (
+            f"https://api.adoptium.net/v3/binary/latest/17/ga/mac/{arch}/jre/hotspot/normal/eclipse",
+            True,
+        )
+    return None
+
+
 def download_and_extract_portable_java(target_dir: Path) -> Optional[Path]:
-    """Download and extract portable Eclipse Temurin JRE 17 into target_dir."""
+    """Download and extract portable Eclipse Temurin JRE 17 into target_dir (Windows, Linux, macOS)."""
     exe_name = "java.exe" if platform.system() == "Windows" else "java"
     existing = target_dir / "bin" / exe_name
     if existing.is_file():
         print(f"  {Style.GREEN}* Portable Java JRE already exists at: {existing}{Style.RESET}")
         return existing.resolve()
 
-    if platform.system() != "Windows":
-        print(f"  {Style.YELLOW}! Automatic portable JRE download is currently configured for Windows x64.{Style.RESET}")
+    spec = _adoptium_jre_url()
+    if spec is None:
+        print(f"  {Style.YELLOW}! Unsupported OS for automatic portable JRE download: {platform.system()}.{Style.RESET}")
         return None
 
-    print(f"  {Style.CYAN}-> Downloading portable Eclipse Temurin JRE 17 from Adoptium...{Style.RESET}")
+    dl_url, is_tar = spec
+    print(f"  {Style.CYAN}-> Downloading portable Eclipse Temurin JRE 17 for {platform.system()} from Adoptium...{Style.RESET}")
     try:
         req = urllib.request.Request(
-            ADOPTIUM_JRE17_WIN64_URL,
-            headers={"User-Agent": "C64-Studio-Setup/1.0"},
+            dl_url,
+            headers={"User-Agent": "C64U-Studio-Setup/1.0"},
         )
         with urllib.request.urlopen(req, timeout=180) as resp:
             content = resp.read()
         print(f"  {Style.CYAN}-> Extracting Java JRE ({len(content) // (1024 * 1024)} MB)...{Style.RESET}")
-        _extract_zip_flattened(content, target_dir)
+        if is_tar:
+            _extract_tar_flattened(content, target_dir)
+        else:
+            _extract_zip_flattened(content, target_dir)
         if existing.is_file():
+            try:
+                existing.chmod(existing.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+            except OSError:
+                pass
             print(f"  {Style.GREEN}[OK] Portable Java JRE installed to: {existing}{Style.RESET}")
             return existing.resolve()
         found = list(target_dir.rglob(exe_name))
         if found:
+            try:
+                found[0].chmod(found[0].stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+            except OSError:
+                pass
             print(f"  {Style.GREEN}[OK] Portable Java JRE installed to: {found[0]}{Style.RESET}")
             return found[0].resolve()
         print(f"  {Style.YELLOW}! Extracted JRE archive, but {exe_name} was not found.{Style.RESET}")
         return None
     except Exception as e:
         print(f"  {Style.RED}! Failed to download portable Java JRE: {e}{Style.RESET}")
-        print("    You can install Java 17 manually from https://adoptium.net/")
+        print("    On Fedora: sudo dnf install -y java-latest-openjdk-headless")
+        print("    Or install Java manually from https://adoptium.net/")
         return None
 
 
@@ -318,24 +385,58 @@ def find_local_oscar64_bin(project_root: Path) -> Optional[Path]:
     return None
 
 
+def _build_oscar64_from_source(target_dir: Path) -> Optional[Path]:
+    """Build native oscar64 from upstream source on Linux/macOS using git + make + g++."""
+    if not (shutil.which("git") and shutil.which("make") and (shutil.which("g++") or shutil.which("clang++"))):
+        return None
+    build_src = target_dir / "_src"
+    try:
+        if build_src.exists():
+            shutil.rmtree(build_src)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        print(f"  {Style.CYAN}-> Building native oscar64 from source for {platform.system()}...{Style.RESET}")
+        subprocess.run(
+            ["git", "clone", "--depth", "1", "https://github.com/drmortalwombat/oscar64.git", str(build_src)],
+            check=True,
+        )
+        subprocess.run(["make", "-C", str(build_src / "make"), "-j"], check=True)
+        built_bin = build_src / "build" / "oscar64"
+        if not built_bin.is_file():
+            matches = list(build_src.rglob("oscar64"))
+            built_bin = next((m for m in matches if m.is_file()), built_bin)
+        if not built_bin.is_file():
+            return None
+        bin_dir = target_dir / "bin"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        dst_bin = bin_dir / "oscar64"
+        shutil.copy2(built_bin, dst_bin)
+        dst_bin.chmod(dst_bin.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        if (build_src / "include").is_dir() and not (target_dir / "include").is_dir():
+            shutil.copytree(build_src / "include", target_dir / "include")
+        shutil.rmtree(build_src, ignore_errors=True)
+        print(f"  {Style.GREEN}[OK] Built native Oscar64 binary at: {dst_bin}{Style.RESET}")
+        return dst_bin.resolve()
+    except Exception as exc:
+        print(f"  {Style.YELLOW}! Source build of Oscar64 did not complete: {exc}{Style.RESET}")
+        shutil.rmtree(build_src, ignore_errors=True)
+        return None
+
+
 def download_and_extract_oscar64(target_dir: Path) -> Optional[Path]:
-    """Download the latest Oscar64 Windows release from GitHub and extract to target_dir."""
-    exe_name = "oscar64.exe" if platform.system() == "Windows" else "oscar64"
+    """Download (or build natively on Linux/macOS) the latest Oscar64 compiler into target_dir."""
+    sys_name = platform.system()
+    exe_name = "oscar64.exe" if sys_name == "Windows" else "oscar64"
     for cand in (target_dir / "bin" / exe_name, target_dir / exe_name):
         if cand.is_file():
             print(f"  {Style.GREEN}* Oscar64 already exists at: {cand}{Style.RESET}")
             return cand.resolve()
 
-    if platform.system() != "Windows":
-        print(f"  {Style.YELLOW}! Automatic Oscar64 binary download is currently configured for Windows.{Style.RESET}")
-        return None
-
-    print(f"  {Style.CYAN}-> Checking latest Oscar64 release on GitHub...{Style.RESET}")
+    print(f"  {Style.CYAN}-> Checking latest Oscar64 release on GitHub ({sys_name})...{Style.RESET}")
     try:
         req = urllib.request.Request(
             OSCAR64_RELEASES_API,
             headers={
-                "User-Agent": "C64-Studio-Setup/1.0",
+                "User-Agent": "C64U-Studio-Setup/1.0",
                 "Accept": "application/vnd.github+json",
             },
         )
@@ -344,15 +445,22 @@ def download_and_extract_oscar64(target_dir: Path) -> Optional[Path]:
 
         assets = release.get("assets", [])
         chosen = None
-        for tag in ("win64", "win"):
+        if sys_name == "Windows":
+            tags = ("win64", "win")
+        elif sys_name == "Linux":
+            tags = ("linux", "ubuntu")
+        else:
+            tags = ("macos", "darwin", "osx", "mac")
+
+        for tag in tags:
             for asset in assets:
                 name = str(asset.get("name", "")).lower()
-                if name.endswith(".zip") and tag in name:
+                if (name.endswith(".zip") or name.endswith(".tar.gz") or name.endswith(".tgz")) and tag in name:
                     chosen = asset
                     break
             if chosen:
                 break
-        if chosen is None:
+        if chosen is None and sys_name == "Windows":
             for asset in assets:
                 name = str(asset.get("name", "")).lower()
                 if name == "oscar64.zip" or (
@@ -362,32 +470,47 @@ def download_and_extract_oscar64(target_dir: Path) -> Optional[Path]:
                     chosen = asset
                     break
 
-        if not chosen or not chosen.get("browser_download_url"):
-            print(f"  {Style.YELLOW}! No Windows ZIP asset found in latest Oscar64 release.{Style.RESET}")
-            return None
+        if chosen and chosen.get("browser_download_url"):
+            dl_url = chosen["browser_download_url"]
+            dl_name = str(chosen["name"]).lower()
+            print(f"  {Style.CYAN}-> Downloading {chosen['name']}...{Style.RESET}")
+            dl_req = urllib.request.Request(dl_url, headers={"User-Agent": "C64U-Studio-Setup/1.0"})
+            with urllib.request.urlopen(dl_req, timeout=180) as resp:
+                content = resp.read()
 
-        dl_url = chosen["browser_download_url"]
-        print(f"  {Style.CYAN}-> Downloading {chosen['name']}...{Style.RESET}")
-        dl_req = urllib.request.Request(dl_url, headers={"User-Agent": "C64-Studio-Setup/1.0"})
-        with urllib.request.urlopen(dl_req, timeout=180) as resp:
-            content = resp.read()
+            print(f"  {Style.CYAN}-> Extracting Oscar64 ({len(content) // 1024} KB)...{Style.RESET}")
+            if dl_name.endswith((".tar.gz", ".tgz")):
+                _extract_tar_flattened(content, target_dir)
+            else:
+                _extract_zip_flattened(content, target_dir)
 
-        print(f"  {Style.CYAN}-> Extracting Oscar64 ({len(content) // 1024} KB)...{Style.RESET}")
-        _extract_zip_flattened(content, target_dir)
+            for cand in (target_dir / "bin" / exe_name, target_dir / exe_name):
+                if cand.is_file():
+                    if sys_name != "Windows":
+                        cand.chmod(cand.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+                    print(f"  {Style.GREEN}[OK] Oscar64 installed to: {cand}{Style.RESET}")
+                    return cand.resolve()
+            found = list(target_dir.rglob(exe_name))
+            if found:
+                if sys_name != "Windows":
+                    found[0].chmod(found[0].stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+                print(f"  {Style.GREEN}[OK] Oscar64 installed to: {found[0]}{Style.RESET}")
+                return found[0].resolve()
 
-        for cand in (target_dir / "bin" / exe_name, target_dir / exe_name):
-            if cand.is_file():
-                print(f"  {Style.GREEN}[OK] Oscar64 installed to: {cand}{Style.RESET}")
-                return cand.resolve()
-        found = list(target_dir.rglob(exe_name))
-        if found:
-            print(f"  {Style.GREEN}[OK] Oscar64 installed to: {found[0]}{Style.RESET}")
-            return found[0].resolve()
-        print(f"  {Style.YELLOW}! Extracted Oscar64 archive, but {exe_name} was not found.{Style.RESET}")
+        if sys_name in ("Linux", "Darwin"):
+            built = _build_oscar64_from_source(target_dir)
+            if built is not None:
+                return built
+
+        print(f"  {Style.YELLOW}! No prebuilt Oscar64 binary found for {sys_name}.{Style.RESET}")
         return None
     except Exception as e:
-        print(f"  {Style.RED}! Failed to download Oscar64: {e}{Style.RESET}")
-        print("    You can download it manually from https://github.com/drmortalwombat/oscar64/releases")
+        if sys_name in ("Linux", "Darwin"):
+            built = _build_oscar64_from_source(target_dir)
+            if built is not None:
+                return built
+        print(f"  {Style.RED}! Failed to install Oscar64: {e}{Style.RESET}")
+        print("    You can install it manually from https://github.com/drmortalwombat/oscar64/releases")
         return None
 
 

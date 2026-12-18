@@ -31,6 +31,7 @@ from .branch_viewer import BranchAnalysisReport, BranchTargetInfo, analyze_branc
 from .debugger import DebugSession, DebugSnapshot, DisasmLine
 from .modern_ui import HAS_MODERNTTK, StudioButton, StudioEntry, StudioScrollbar
 from .monitor_sync import resolve_breakpoint_spec, sync_monitor_session
+from .platform_ui import default_mono_font, default_ui_font
 from .themes import THEMES
 
 if TYPE_CHECKING:
@@ -56,8 +57,8 @@ def _palette_for_parent(parent: "C64StudioApp") -> Dict[str, str]:
             "editor_bg": str(mp.get("editor_bg", "#141419")),
             "editor_fg": str(mp.get("editor_fg", "#e2e8f0")),
             "select_bg": "#1e3a5f" if is_dark else "#dbeafe",
-            "font": str(mp.get("mono_font", "Consolas")),
-            "ui_font": str(mp.get("ui_font", "Segoe UI")),
+            "font": str(mp.get("mono_font", default_mono_font())),
+            "ui_font": str(mp.get("ui_font", default_ui_font())),
         }
     default_theme = next(iter(THEMES.values()))
     t = THEMES.get(getattr(parent, "current_theme", ""), default_theme)
@@ -75,8 +76,8 @@ def _palette_for_parent(parent: "C64StudioApp") -> Dict[str, str]:
         "editor_bg": str(t.get("editor_bg", "#211955")),
         "editor_fg": str(t.get("editor_fg", "#A5B4FC")),
         "select_bg": str(t.get("button_active_bg", "#70A4B2")),
-        "font": str(t.get("font_family", "Consolas")),
-        "ui_font": str(t.get("font_family", "Consolas")),
+        "font": str(t.get("font_family", default_mono_font())),
+        "ui_font": str(t.get("font_family", default_mono_font())),
     }
 
 

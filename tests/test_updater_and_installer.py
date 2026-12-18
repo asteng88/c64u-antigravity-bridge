@@ -1,0 +1,334 @@
+"""Tests for single-source VERSION, cross-platform GitHub Releases auto-updater, UpdateDialog, and standalone installer."""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import tarfile
+import threading
+import tkinter as tk
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+import c64u_bridge
+import install_c64u_studio as installer
+from c64u_bridge.c64_studio import C64StudioApp
+from c64u_bridge.modern_ui import UI_MODE_MODERN, UI_MODE_RETRO
+from c64u_bridge.update_dialog import UpdateDialog
+from c64u_bridge.updater import (
+    GITHUB_REPO,
+    CheckStatus,
+    ReleaseInfo,
+    check_for_updates,
+    cleanup_old_executable,
+    download_update_asset,
+    find_asset_sha256,
+    find_platform_asset,
+    is_allowed_download_url,
+    is_newer_version,
+    old_backup_path,
+    parse_github_release,
+    parse_version,
+    replace_executable_in_place,
+)
+from c64u_bridge.version import APP_VERSION, read_version, version_file
+
+
+@pytest.fixture(scope="module")
+def tk_root():
+    existing = getattr(tk, "_default_root", None)
+    if existing is not None:
+        try:
+            if existing.winfo_exists():
+                existing.withdraw()
+                return existing
+        except tk.TclError:
+            pass
+    root = tk.Tk()
+    root.withdraw()
+    return root
+
+
+@pytest.fixture
+def isolated_settings(tmp_path: Path, monkeypatch):
+    cfg = tmp_path / "studio_settings.json"
+    monkeypatch.setenv("C64U_STUDIO_SETTINGS", str(cfg))
+    return cfg
+
+
+def test_version_file_is_single_source_of_truth(tmp_path: Path) -> None:
+    vf = version_file()
+    assert vf.is_file()
+    expected = vf.read_text(encoding="utf-8").strip()
+    assert expected == APP_VERSION
+    assert c64u_bridge.__version__ == APP_VERSION
+
+    custom = tmp_path / "VERSION"
+    custom.write_text("1.4.2\n", encoding="utf-8")
+    assert read_version(custom) == "1.4.2"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("0.2.3", (0, 2, 3)),
+        ("v0.2.3", (0, 2, 3)),
+        ("V1.10.2", (1, 10, 2)),
+        ("v2.0.0-beta.1", (2, 0, 0, 1)),
+        ("", (0,)),
+    ],
+)
+def test_parse_version(raw: str, expected: tuple[int, ...]) -> None:
+    assert parse_version(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("current", "candidate", "expected"),
+    [
+        ("0.2.3", "0.2.4", True),
+        ("0.2.3", "v0.3.0", True),
+        ("0.2.3", "1.0.0", True),
+        ("0.2.3", "0.2.3", False),
+        ("0.2.3", "v0.2.3", False),
+        ("0.2.3", "0.2.2", False),
+    ],
+)
+def test_is_newer_version(current: str, candidate: str, expected: bool) -> None:
+    assert is_newer_version(current, candidate) is expected
+
+
+def test_https_download_url_policy() -> None:
+    assert is_allowed_download_url("https://github.com/asteng88/c64u-antigravity-bridge/releases/download/v0.3.0/C64U-Studio-linux.tar.gz")
+    assert not is_allowed_download_url("http://github.com/asteng88/c64u-antigravity-bridge/releases/download/v0.3.0/C64U-Studio.exe")
+    assert not is_allowed_download_url("https://")
+    assert not is_allowed_download_url("https://bad host/file.zip")
+
+
+def test_parse_github_release_picks_platform_assets_and_sha256() -> None:
+    sha_win = "a" * 64
+    sha_lin = "b" * 64
+    sha_mac = "c" * 64
+    payload = {
+        "tag_name": "v0.3.0",
+        "name": "C64U Studio v0.3.0",
+        "body": "## Highlights\n- Cross-platform auto-updater",
+        "html_url": f"https://github.com/{GITHUB_REPO}/releases/tag/v0.3.0",
+        "assets": [
+            {
+                "name": "C64U-Studio-Installer-windows-x64.exe",
+                "browser_download_url": "https://github.com/x/y/releases/download/v0.3.0/C64U-Studio-Installer-windows-x64.exe",
+                "size": 10_000_000,
+            },
+            {
+                "name": "C64U-Studio-v0.3.0-windows-x64.zip",
+                "browser_download_url": "https://github.com/x/y/releases/download/v0.3.0/C64U-Studio-v0.3.0-windows-x64.zip",
+                "size": 25_000_000,
+                "digest": f"sha256:{sha_win}",
+            },
+            {
+                "name": "C64U-Studio-v0.3.0-linux-x64.tar.gz",
+                "browser_download_url": "https://github.com/x/y/releases/download/v0.3.0/C64U-Studio-v0.3.0-linux-x64.tar.gz",
+                "size": 22_000_000,
+                "digest": f"sha256:{sha_lin}",
+            },
+            {
+                "name": "C64U-Studio-v0.3.0-macos-arm64.zip",
+                "browser_download_url": "https://github.com/x/y/releases/download/v0.3.0/C64U-Studio-v0.3.0-macos-arm64.zip",
+                "size": 24_000_000,
+                "digest": f"sha256:{sha_mac}",
+            },
+        ],
+    }
+    raw = json.dumps(payload)
+
+    win_info = parse_github_release(raw, current_version="0.2.3", platform_name="win32")
+    assert win_info is not None and win_info.is_newer is True
+    assert win_info.asset_name == "C64U-Studio-v0.3.0-windows-x64.zip"
+    assert win_info.asset_sha256 == sha_win
+
+    lin_info = parse_github_release(raw, current_version="0.2.3", platform_name="linux")
+    assert lin_info is not None and lin_info.asset_name == "C64U-Studio-v0.3.0-linux-x64.tar.gz"
+    assert lin_info.asset_sha256 == sha_lin
+
+    mac_info = parse_github_release(raw, current_version="0.2.3", platform_name="darwin")
+    assert mac_info is not None and mac_info.asset_name == "C64U-Studio-v0.3.0-macos-arm64.zip"
+    assert mac_info.asset_sha256 == sha_mac
+
+    assert find_platform_asset(payload["assets"], platform_name="linux")[0] == "C64U-Studio-v0.3.0-linux-x64.tar.gz"
+    assert find_asset_sha256(payload["assets"], "C64U-Studio-v0.3.0-linux-x64.tar.gz") == sha_lin
+
+
+class _FakeHTTPResponse(io.BytesIO):
+    def __init__(self, data: bytes, headers: dict[str, str] | None = None) -> None:
+        super().__init__(data)
+        self.headers = headers or {"Content-Length": str(len(data))}
+
+    def __enter__(self) -> _FakeHTTPResponse:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.close()
+
+
+def test_check_for_updates_and_verified_download(tmp_path: Path) -> None:
+    newer_json = json.dumps({"tag_name": "v0.3.0", "name": "v0.3.0", "body": "New", "assets": []}).encode("utf-8")
+    same_json = json.dumps({"tag_name": "v0.2.3", "name": "v0.2.3", "body": "Same", "assets": []}).encode("utf-8")
+
+    with mock.patch("urllib.request.urlopen", return_value=_FakeHTTPResponse(newer_json)):
+        res = check_for_updates(current_version="0.2.3")
+        assert res.status == CheckStatus.UPDATE_AVAILABLE
+        assert res.latest_version == "0.3.0"
+
+    with mock.patch("urllib.request.urlopen", return_value=_FakeHTTPResponse(same_json)):
+        res = check_for_updates(current_version="0.2.3")
+        assert res.status == CheckStatus.UP_TO_DATE
+
+    blob = b"ELF" + (b"C64UStudioPayload" * 512)
+    good_sha = hashlib.sha256(blob).hexdigest()
+    dest = tmp_path / "C64U-Studio"
+    url = "https://github.com/asteng88/c64u-antigravity-bridge/releases/download/v0.3.0/C64U-Studio"
+
+    progress: list[tuple[int, int]] = []
+    with mock.patch("urllib.request.urlopen", return_value=_FakeHTTPResponse(blob)):
+        out = download_update_asset(
+            url,
+            dest,
+            expected_size=len(blob),
+            expected_sha256=good_sha,
+            on_progress=lambda d, t: progress.append((d, t)),
+        )
+    assert out == dest and dest.read_bytes() == blob
+    assert progress and progress[-1] == (len(blob), len(blob))
+
+    # Reject bad SHA-256
+    with mock.patch("urllib.request.urlopen", return_value=_FakeHTTPResponse(blob)):
+        with pytest.raises(RuntimeError, match="SHA-256"):
+            download_update_asset(url, tmp_path / "bad_bin", expected_size=len(blob), expected_sha256="0" * 64)
+    assert not (tmp_path / "bad_bin").exists()
+
+    # Cancellation
+    ev = threading.Event()
+    ev.set()
+    with mock.patch("urllib.request.urlopen", return_value=_FakeHTTPResponse(blob)):
+        with pytest.raises(RuntimeError, match="cancelled"):
+            download_update_asset(url, tmp_path / "cancel_bin", cancel_event=ev)
+
+
+def test_replace_executable_single_file_and_tar_bundle(tmp_path: Path) -> None:
+    # 1. Single-file replacement + cleanup
+    app_dir = tmp_path / "single"
+    dl_dir = tmp_path / "dl"
+    app_dir.mkdir()
+    dl_dir.mkdir()
+    cur_bin = app_dir / "C64U-Studio"
+    new_bin = dl_dir / "C64U-Studio"
+    cur_bin.write_bytes(b"OLD_0.2.3")
+    new_bin.write_bytes(b"NEW_0.3.0")
+
+    replaced = replace_executable_in_place(new_bin, current_exe=cur_bin, schedule_cleanup=False)
+    assert replaced == cur_bin.resolve()
+    assert cur_bin.read_bytes() == b"NEW_0.3.0"
+    assert old_backup_path(cur_bin).read_bytes() == b"OLD_0.2.3"
+    cleanup_old_executable(cur_bin)
+    assert not old_backup_path(cur_bin).exists()
+
+    # 2. Archive (.tar.gz) onedir bundle replacement
+    bundle_dir = tmp_path / "bundle" / "C64U-Studio"
+    bundle_dir.mkdir(parents=True)
+    bundle_bin = bundle_dir / "C64U-Studio"
+    bundle_bin.write_bytes(b"OLD_BUNDLE")
+    (bundle_dir / "VERSION").write_text("0.2.3\n", encoding="utf-8")
+
+    tar_path = dl_dir / "C64U-Studio-v0.3.0-linux-x64.tar.gz"
+    with tarfile.open(tar_path, "w:gz") as tf:
+        for name, data in (("C64U-Studio/C64U-Studio", b"NEW_BUNDLE"), ("C64U-Studio/VERSION", b"0.3.0\n")):
+            ti = tarfile.TarInfo(name=name)
+            ti.size = len(data)
+            ti.mode = 0o755
+            tf.addfile(ti, io.BytesIO(data))
+
+    replaced2 = replace_executable_in_place(tar_path, current_exe=bundle_bin, schedule_cleanup=False)
+    assert replaced2 == bundle_bin.resolve()
+    assert bundle_bin.read_bytes() == b"NEW_BUNDLE"
+    assert (bundle_dir / "VERSION").read_text(encoding="utf-8").strip() == "0.3.0"
+    cleanup_old_executable(bundle_dir)
+    assert not old_backup_path(bundle_dir).exists()
+
+
+def test_update_dialog_and_help_menu_integration(tk_root, isolated_settings) -> None:
+    app = C64StudioApp(root=tk_root, skip_boot=True, start_maximized=False)
+    tk_root.update_idletasks()
+    assert "btn-check-updates" in app.menu_columns["help"]
+
+    rel_json = json.dumps({
+        "tag_name": "v0.9.0",
+        "name": "C64U Studio v0.9.0",
+        "body": "## What's New\n- Direct GitHub auto-updater",
+        "html_url": f"https://github.com/{GITHUB_REPO}/releases/tag/v0.9.0",
+        "assets": [],
+    }).encode("utf-8")
+
+    # Modern Mode
+    with mock.patch("urllib.request.urlopen", return_value=_FakeHTTPResponse(rel_json)):
+        app.action_check_for_updates(user_initiated=True)
+    upd = getattr(app, "_last_update_dialog", None)
+    assert isinstance(upd, UpdateDialog) and upd.dlg is not None
+    assert "0.9.0" in upd.dlg.title()
+    upd._skip_version()
+    assert app.skipped_update_version == "0.9.0"
+    saved = json.loads(isolated_settings.read_text(encoding="utf-8"))
+    assert saved["skipped_update_version"] == "0.9.0"
+
+    # Retro Mode rendering check
+    app.set_ui_mode(UI_MODE_RETRO, persist=False)
+    tk_root.update_idletasks()
+    rel = ReleaseInfo(
+        tag_name="v0.9.1",
+        version="0.9.1",
+        name="C64U Studio v0.9.1",
+        body="Retro style update dialog test",
+        html_url=f"https://github.com/{GITHUB_REPO}/releases/tag/v0.9.1",
+        asset_name=None,
+        asset_url=None,
+        asset_size=0,
+        asset_sha256=None,
+        is_newer=True,
+    )
+    retro_upd = UpdateDialog(app, rel)
+    d = retro_upd.show_tk()
+    assert int(d.cget("highlightthickness")) == 6
+    d.destroy()
+    app.set_ui_mode(UI_MODE_MODERN, persist=False)
+    tk_root.update_idletasks()
+
+
+def test_standalone_installer_platform_planning_and_dry_run(tmp_path: Path) -> None:
+    fedora = installer.PlatformInfo(os_name="linux", arch="x64", distro_id="fedora", pkg_manager="dnf")
+    fed_cmds = installer.prerequisite_commands(fedora)
+    assert fed_cmds and "python3-tkinter" in fed_cmds[0] and "wl-clipboard" in fed_cmds[0]
+
+    ubuntu = installer.PlatformInfo(os_name="linux", arch="x64", distro_id="ubuntu", pkg_manager="apt")
+    ub_cmds = installer.prerequisite_commands(ubuntu)
+    assert any("python3-tk" in c for c in ub_cmds)
+
+    macos = installer.PlatformInfo(os_name="macos", arch="arm64", distro_id="macos", pkg_manager="brew")
+    mac_cmds = installer.prerequisite_commands(macos)
+    assert mac_cmds and "brew" in mac_cmds[0] and "openjdk" in mac_cmds[0]
+
+    # Dry-run CLI exits cleanly with zero side effects
+    rc = installer.main(["--dry-run", "--yes", "--install-dir", str(tmp_path / "inst")])
+    assert rc == 0
+    assert not (tmp_path / "inst").exists()
+
+    # Archive extraction flattening test
+    zpath = tmp_path / "release.zip"
+    with zipfile.ZipFile(zpath, "w") as zf:
+        zf.writestr("C64U-Studio/VERSION", "0.3.0\n")
+        zf.writestr("C64U-Studio/C64U-Studio", "BIN")
+    out_dir = tmp_path / "extracted"
+    installer.extract_archive_flattened(zpath, out_dir)
+    assert (out_dir / "VERSION").read_text(encoding="utf-8").strip() == "0.3.0"
+    assert (out_dir / "C64U-Studio").read_text(encoding="utf-8") == "BIN"

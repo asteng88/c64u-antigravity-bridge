@@ -1,36 +1,53 @@
 #!/usr/bin/env python3
 """
-Build standalone Windows executables for C64 Studio:
-  - dist/C64-Studio/C64-Studio.exe       (one-folder IDE distribution)
-  - dist/C64-Studio/C64-Studio-Setup.exe (one-file setup & toolchain downloader)
-  - dist/C64-Studio/tools/               (game dev & build tools)
-  - dist/C64-Studio/examples/            (sample C64 projects)
+Build standalone native executables for C64U Studio across Windows, Linux, and macOS:
+  - Windows: dist/C64U-Studio/C64U-Studio.exe       (+ C64U-Studio-Setup.exe)
+  - Linux:   dist/linux/C64U-Studio/C64U-Studio     (+ C64U-Studio-Setup & .desktop)
+  - macOS:   dist/macos/C64U-Studio.app             (+ C64U-Studio-Setup)
+
+Bundles ModernTtk, bundled PetMe64.ttf & icons, USER_MANUAL.md + screenshots/manual/,
+tools/, and examples/ so the built app runs standalone on the target OS.
 """
 from __future__ import annotations
 
 import argparse
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent
-DIST_ROOT = REPO_ROOT / "dist"
-APP_DIST_DIR = DIST_ROOT / "C64-Studio"
-WORK_ROOT = REPO_ROOT / "build" / "pyinstaller"
 ASSETS_DIR = REPO_ROOT / "src" / "c64u_bridge" / "assets"
 ICONS_DIR = REPO_ROOT / "icons"
-STUDIO_ICON_PATH = ICONS_DIR / "c64_studio.ico" if (ICONS_DIR / "c64_studio.ico").is_file() else ASSETS_DIR / "app_icon.ico"
-SETUP_ICON_PATH = ICONS_DIR / "c64_studio_setup.ico" if (ICONS_DIR / "c64_studio_setup.ico").is_file() else STUDIO_ICON_PATH
+SCREENSHOTS_MANUAL_DIR = REPO_ROOT / "screenshots" / "manual"
+USER_MANUAL_FILE = REPO_ROOT / "USER_MANUAL.md"
+VERSION_FILE = REPO_ROOT / "VERSION"
+SIBLING_MODERNTTK = REPO_ROOT.parent / "ModernTtk"
+
+IS_WIN = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
+IS_LINUX = sys.platform.startswith("linux")
+
+PLATFORM_TAG = "windows" if IS_WIN else ("macos" if IS_MAC else "linux")
+DEFAULT_DIST_ROOT = REPO_ROOT / "dist" if IS_WIN else REPO_ROOT / "dist" / PLATFORM_TAG
+WORK_ROOT = REPO_ROOT / "build" / f"pyinstaller_{PLATFORM_TAG}"
+
+STUDIO_ICO = ICONS_DIR / "c64_studio.ico" if (ICONS_DIR / "c64_studio.ico").is_file() else ASSETS_DIR / "app_icon.ico"
+SETUP_ICO = ICONS_DIR / "c64_studio_setup.ico" if (ICONS_DIR / "c64_studio_setup.ico").is_file() else STUDIO_ICO
+STUDIO_ICNS = ICONS_DIR / "c64u_studio.icns"
 
 HIDDEN_IMPORTS = [
     "PIL.Image",
     "PIL.ImageTk",
     "PIL.ImageDraw",
     "PIL.ImageFont",
+    "PIL.ImageFilter",
+    "PIL.ImageGrab",
     "httpx",
     "pydantic",
+    "modernttk",
     "runpy",
     "http.server",
     "socketserver",
@@ -40,6 +57,8 @@ HIDDEN_IMPORTS = [
     "urllib.request",
     "urllib.error",
     "zipfile",
+    "tarfile",
+    "ftplib",
 ]
 
 
@@ -60,12 +79,15 @@ def _run(cmd: list[str]) -> None:
     subprocess.run(cmd, cwd=REPO_ROOT, check=True)
 
 
-def build_studio(py_exe: str) -> None:
+def build_studio(py_exe: str, dist_root: Path) -> None:
     WORK_ROOT.mkdir(parents=True, exist_ok=True)
+    dist_root.mkdir(parents=True, exist_ok=True)
     entry = WORK_ROOT / "c64_studio_entry.py"
     entry.write_text(
+        "import multiprocessing\n"
         "from c64u_bridge.c64_studio import main\n"
         "if __name__ == '__main__':\n"
+        "    multiprocessing.freeze_support()\n"
         "    main()\n",
         encoding="utf-8",
     )
@@ -80,11 +102,11 @@ def build_studio(py_exe: str) -> None:
         "--onedir",
         "--windowed",
         "--name",
-        "C64-Studio",
+        "C64U-Studio",
         "--contents-directory",
         "_internal",
         "--distpath",
-        str(DIST_ROOT),
+        str(dist_root),
         "--workpath",
         str(WORK_ROOT / "studio_work"),
         "--specpath",
@@ -95,11 +117,25 @@ def build_studio(py_exe: str) -> None:
         "c64u_bridge",
         "--collect-submodules",
         "pyftpdlib",
+        "--collect-all",
+        "modernttk",
         "--add-data",
         f"{ASSETS_DIR}{sep}c64u_bridge/assets",
     ]
-    if STUDIO_ICON_PATH.is_file():
-        cmd.extend(["--icon", str(STUDIO_ICON_PATH)])
+    if SIBLING_MODERNTTK.is_dir():
+        cmd.extend(["--paths", str(SIBLING_MODERNTTK)])
+    if USER_MANUAL_FILE.is_file():
+        cmd.extend(["--add-data", f"{USER_MANUAL_FILE}{sep}."])
+    if VERSION_FILE.is_file():
+        cmd.extend(["--add-data", f"{VERSION_FILE}{sep}."])
+    if SCREENSHOTS_MANUAL_DIR.is_dir():
+        cmd.extend(["--add-data", f"{SCREENSHOTS_MANUAL_DIR}{sep}screenshots/manual"])
+
+    if IS_WIN and STUDIO_ICO.is_file():
+        cmd.extend(["--icon", str(STUDIO_ICO)])
+    elif IS_MAC and STUDIO_ICNS.is_file():
+        cmd.extend(["--icon", str(STUDIO_ICNS)])
+
     for mod in HIDDEN_IMPORTS:
         cmd.extend(["--hidden-import", mod])
     cmd.append(str(entry))
@@ -107,8 +143,9 @@ def build_studio(py_exe: str) -> None:
     _run(cmd)
 
 
-def build_setup(py_exe: str) -> None:
+def build_setup(py_exe: str, app_dist_dir: Path) -> None:
     WORK_ROOT.mkdir(parents=True, exist_ok=True)
+    app_dist_dir.mkdir(parents=True, exist_ok=True)
     cmd = [
         py_exe,
         "-m",
@@ -118,44 +155,126 @@ def build_setup(py_exe: str) -> None:
         "--onefile",
         "--console",
         "--name",
-        "C64-Studio-Setup",
+        "C64U-Studio-Setup",
         "--distpath",
-        str(APP_DIST_DIR),
+        str(app_dist_dir),
         "--workpath",
         str(WORK_ROOT / "setup_work"),
         "--specpath",
         str(WORK_ROOT),
     ]
-    if SETUP_ICON_PATH.is_file():
-        cmd.extend(["--icon", str(SETUP_ICON_PATH)])
+    if IS_WIN and SETUP_ICO.is_file():
+        cmd.extend(["--icon", str(SETUP_ICO)])
+    elif IS_MAC and STUDIO_ICNS.is_file():
+        cmd.extend(["--icon", str(STUDIO_ICNS)])
     cmd.append(str(REPO_ROOT / "setup_bridge.py"))
 
     _run(cmd)
 
 
-def copy_runtime_folders() -> None:
-    print(f"> Copying tools/, examples/, and icons/ into {APP_DIST_DIR}...")
-    _copy_tree_filtered(REPO_ROOT / "tools", APP_DIST_DIR / "tools")
-    _copy_tree_filtered(REPO_ROOT / "examples", APP_DIST_DIR / "examples")
-    _copy_tree_filtered(ICONS_DIR, APP_DIST_DIR / "icons")
+def build_installer(py_exe: str, dist_root: Path) -> None:
+    """Compile the zero-dependency standalone C64U-Studio-Installer single-file binary."""
+    WORK_ROOT.mkdir(parents=True, exist_ok=True)
+    dist_root.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        py_exe,
+        "-m",
+        "PyInstaller",
+        "--noconfirm",
+        "--clean",
+        "--onefile",
+        "--console",
+        "--name",
+        "C64U-Studio-Installer",
+        "--distpath",
+        str(dist_root),
+        "--workpath",
+        str(WORK_ROOT / "installer_work"),
+        "--specpath",
+        str(WORK_ROOT),
+    ]
+    if IS_WIN and SETUP_ICO.is_file():
+        cmd.extend(["--icon", str(SETUP_ICO)])
+    elif IS_MAC and STUDIO_ICNS.is_file():
+        cmd.extend(["--icon", str(STUDIO_ICNS)])
+    cmd.append(str(REPO_ROOT / "install_c64u_studio.py"))
+
+    _run(cmd)
+
+
+def _write_linux_desktop_entry(app_dist_dir: Path) -> None:
+    desktop_file = app_dist_dir / "C64U-Studio.desktop"
+    desktop_text = (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=C64U Studio\n"
+        "Comment=Commodore 64 Ultimate Multi-Language IDE, Sprite Studio & AI Bridge\n"
+        f"Exec={app_dist_dir / 'C64U-Studio'}\n"
+        f"Icon={app_dist_dir / 'icons' / 'app_icon_master.png'}\n"
+        "Terminal=false\n"
+        "Categories=Development;IDE;\n"
+        "StartupWMClass=C64U-Studio\n"
+    )
+    desktop_file.write_text(desktop_text, encoding="utf-8", newline="\n")
+    try:
+        desktop_file.chmod(desktop_file.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    except OSError:
+        pass
+
+
+def copy_runtime_folders(app_dist_dir: Path) -> None:
+    print(f"> Copying tools/, examples/, icons/, and USER_MANUAL.md into {app_dist_dir}...")
+    _copy_tree_filtered(REPO_ROOT / "tools", app_dist_dir / "tools")
+    _copy_tree_filtered(REPO_ROOT / "examples", app_dist_dir / "examples")
+    _copy_tree_filtered(ICONS_DIR, app_dist_dir / "icons")
+    master_png = ASSETS_DIR / "app_icon_master.png"
+    if master_png.is_file():
+        (app_dist_dir / "icons").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(master_png, app_dist_dir / "icons" / "app_icon_master.png")
+    if USER_MANUAL_FILE.is_file():
+        shutil.copy2(USER_MANUAL_FILE, app_dist_dir / "USER_MANUAL.md")
+    if VERSION_FILE.is_file():
+        shutil.copy2(VERSION_FILE, app_dist_dir / "VERSION")
+    if SCREENSHOTS_MANUAL_DIR.is_dir():
+        _copy_tree_filtered(SCREENSHOTS_MANUAL_DIR, app_dist_dir / "screenshots" / "manual")
+    if IS_LINUX:
+        _write_linux_desktop_entry(app_dist_dir)
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Build C64 Studio and Setup executables")
-    ap.add_argument("--skip-studio", action="store_true", help="Skip building C64-Studio.exe")
-    ap.add_argument("--skip-setup", action="store_true", help="Skip building C64-Studio-Setup.exe")
+    ap = argparse.ArgumentParser(description="Build C64U Studio and Setup executables for Windows, Linux, or macOS")
+    ap.add_argument("--skip-studio", action="store_true", help="Skip building C64U-Studio executable")
+    ap.add_argument("--skip-setup", action="store_true", help="Skip building C64U-Studio-Setup executable")
+    ap.add_argument("--skip-installer", action="store_true", help="Skip building standalone C64U-Studio-Installer executable")
+    ap.add_argument(
+        "--dist-dir",
+        type=Path,
+        default=DEFAULT_DIST_ROOT,
+        help=f"Output distribution root directory (default: {DEFAULT_DIST_ROOT})",
+    )
     args = ap.parse_args()
+
+    dist_root = args.dist_dir.resolve()
+    app_dist_dir = dist_root / "C64U-Studio"
 
     py_exe = sys.executable
     if not args.skip_studio:
-        build_studio(py_exe)
+        build_studio(py_exe, dist_root)
     if not args.skip_setup:
-        build_setup(py_exe)
-    copy_runtime_folders()
+        build_setup(py_exe, app_dist_dir)
+    if not args.skip_installer:
+        build_installer(py_exe, dist_root)
+    copy_runtime_folders(app_dist_dir)
 
-    print("\nBuild complete:")
-    print(f"  IDE:   {APP_DIST_DIR / 'C64-Studio.exe'}")
-    print(f"  Setup: {APP_DIST_DIR / 'C64-Studio-Setup.exe'}")
+    exe_suffix = ".exe" if IS_WIN else ""
+    print(f"\nBuild complete ({PLATFORM_TAG}):")
+    if IS_MAC:
+        print(f"  IDE:       {dist_root / 'C64U-Studio.app'}")
+    else:
+        print(f"  IDE:       {app_dist_dir / ('C64U-Studio' + exe_suffix)}")
+    print(f"  Setup:     {app_dist_dir / ('C64U-Studio-Setup' + exe_suffix)}")
+    if not args.skip_installer:
+        print(f"  Installer: {dist_root / ('C64U-Studio-Installer' + exe_suffix)}")
 
 
 if __name__ == "__main__":

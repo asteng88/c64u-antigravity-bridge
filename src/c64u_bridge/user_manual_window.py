@@ -24,6 +24,7 @@ except Exception:
     HAS_PIL = False
 
 from .modern_ui import HAS_MODERNTTK, ModalStyle, is_modern_ui, mtk
+from .platform_ui import default_mono_font, default_ui_font
 
 
 _MD_IMG_RE = re.compile(r"^!\[([^\]]*)\]\(([^)]+)\)\s*$")
@@ -35,12 +36,21 @@ _INLINE_TOKEN_RE = re.compile(
 
 
 def find_user_manual_path() -> Optional[Path]:
-    """Locate USER_MANUAL.md in the repository root or current working directory."""
-    candidates = [
-        Path(__file__).resolve().parents[2] / "USER_MANUAL.md",
-        Path(__file__).resolve().parents[1] / "USER_MANUAL.md",
-        Path.cwd() / "USER_MANUAL.md",
-    ]
+    """Locate USER_MANUAL.md in a frozen bundle, repository root, or working directory."""
+    candidates: List[Path] = []
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        candidates.append(exe_dir / "USER_MANUAL.md")
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            candidates.append(Path(meipass) / "USER_MANUAL.md")
+    candidates.extend(
+        [
+            Path(__file__).resolve().parents[2] / "USER_MANUAL.md",
+            Path(__file__).resolve().parents[1] / "USER_MANUAL.md",
+            Path.cwd() / "USER_MANUAL.md",
+        ]
+    )
     for path in candidates:
         if path.is_file():
             return path
@@ -128,8 +138,8 @@ class UserManualWindow:
             fg_h2 = pal.info
             fg_code = pal.success
             border_col = pal.border
-            body_font = ("Segoe UI", 10)
-            mono_font = ("Consolas", 9)
+            body_font = (default_ui_font(), 10)
+            mono_font = (default_mono_font(), 9)
         else:
             bg_main = str(t["paper"])
             bg_surface = str(t["panel_bg"])

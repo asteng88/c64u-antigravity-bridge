@@ -397,27 +397,10 @@ class Sprite:
 
 
 def copy_to_clipboard(text: str) -> bool:
-    """Copy text to system clipboard across Windows, macOS, and Linux."""
-    import shutil
-    import subprocess
-    import sys
+    """Copy text to system clipboard across Windows, macOS, and Linux (Wayland & X11)."""
+    from .platform_ui import copy_text_to_clipboard
 
-    try:
-        if sys.platform == "win32":
-            subprocess.run(["clip"], input=text.encode("utf-8"), check=True)
-            return True
-        elif sys.platform == "darwin" and shutil.which("pbcopy"):
-            subprocess.run(["pbcopy"], input=text.encode("utf-8"), check=True)
-            return True
-        elif shutil.which("xclip"):
-            subprocess.run(["xclip", "-selection", "clipboard"], input=text.encode("utf-8"), check=True)
-            return True
-        elif shutil.which("wl-copy"):
-            subprocess.run(["wl-copy"], input=text.encode("utf-8"), check=True)
-            return True
-    except Exception:
-        pass
-    return False
+    return copy_text_to_clipboard(text)
 
 
 def create_commodore_logo_sprite() -> Sprite:

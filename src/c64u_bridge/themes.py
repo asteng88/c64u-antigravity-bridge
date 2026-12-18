@@ -54,35 +54,116 @@ def get_asset_path(*parts: str) -> Path:
     return ASSETS_DIR.joinpath(*parts)
 
 
+def _register_linux_fonts() -> bool:
+    """Register bundled TTF fonts on Linux via libfontconfig + user font directory."""
+    import shutil
+    import subprocess
+
+    loaded_any = False
+    # 1. Process-local registration via libfontconfig (no root, immediate for Xft/Tk)
+    fc_lib = None
+    for lib_name in ("libfontconfig.so.1", "libfontconfig.so"):
+        try:
+            fc_lib = ctypes.CDLL(lib_name)
+            break
+        except OSError:
+            continue
+    if fc_lib is not None:
+        try:
+            add_file = fc_lib.FcConfigAppFontAddFile
+            add_file.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+            add_file.restype = ctypes.c_int
+            for filename in _FONT_FILES:
+                font_path = FONTS_DIR / filename
+                if font_path.is_file():
+                    if add_file(None, os.fsencode(str(font_path))):
+                        loaded_any = True
+        except Exception:
+            pass
+
+    # 2. Also ensure font exists in ~/.local/share/fonts/c64u-studio/ for X11/Wayland Tk
+    try:
+        user_fonts_dir = Path.home() / ".local" / "share" / "fonts" / "c64u-studio"
+        copied_new = False
+        for filename in _FONT_FILES:
+            src = FONTS_DIR / filename
+            if src.is_file():
+                dst = user_fonts_dir / filename
+                if not dst.is_file() or dst.stat().st_size != src.stat().st_size:
+                    user_fonts_dir.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src, dst)
+                    copied_new = True
+                loaded_any = True
+        if copied_new and shutil.which("fc-cache"):
+            subprocess.run(
+                ["fc-cache", "-f", str(user_fonts_dir)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+                check=False,
+            )
+    except Exception:
+        pass
+    return loaded_any
+
+
+def _register_macos_fonts() -> bool:
+    """Register bundled TTF fonts on macOS into ~/Library/Fonts (idempotent)."""
+    import shutil
+
+    loaded_any = False
+    try:
+        user_fonts_dir = Path.home() / "Library" / "Fonts"
+        user_fonts_dir.mkdir(parents=True, exist_ok=True)
+        for filename in _FONT_FILES:
+            src = FONTS_DIR / filename
+            if src.is_file():
+                dst = user_fonts_dir / filename
+                if not dst.is_file() or dst.stat().st_size != src.stat().st_size:
+                    shutil.copy2(src, dst)
+                loaded_any = True
+    except Exception:
+        pass
+    return loaded_any
+
+
 def register_embedded_fonts() -> bool:
     """
-    Register the bundled Commodore 64 TrueType font (`PetMe64.ttf`)
-    privately for the current Windows process (`FR_PRIVATE = 0x10`).
-    No administrator rights or system-wide font installation required.
+    Register the bundled Commodore 64 TrueType font (`PetMe64.ttf`) across
+    Windows (GDI `FR_PRIVATE`), Linux (`libfontconfig` + `~/.local/share/fonts`),
+    and macOS (`~/Library/Fonts`). No administrator rights required.
     """
     global _FONTS_REGISTERED
     if _FONTS_REGISTERED:
         return True
 
-    if os.name != "nt":
-        return False
+    if os.name == "nt":
+        loaded_any = False
+        try:
+            add_font = ctypes.windll.gdi32.AddFontResourceExW
+            add_font.argtypes = [ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_void_p]
+            add_font.restype = ctypes.c_int
+            private_font = 0x10  # FR_PRIVATE: process-local registration
+            for filename in _FONT_FILES:
+                font_path = FONTS_DIR / filename
+                if font_path.is_file():
+                    res = add_font(str(font_path), private_font, None)
+                    if res > 0:
+                        loaded_any = True
+            _FONTS_REGISTERED = loaded_any
+        except (AttributeError, OSError):
+            pass
+        return loaded_any
 
-    loaded_any = False
-    try:
-        add_font = ctypes.windll.gdi32.AddFontResourceExW
-        add_font.argtypes = [ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_void_p]
-        add_font.restype = ctypes.c_int
-        private_font = 0x10  # FR_PRIVATE: process-local registration
-        for filename in _FONT_FILES:
-            font_path = FONTS_DIR / filename
-            if font_path.is_file():
-                res = add_font(str(font_path), private_font, None)
-                if res > 0:
-                    loaded_any = True
-        _FONTS_REGISTERED = loaded_any
-    except (AttributeError, OSError):
-        pass
-    return loaded_any
+    if sys.platform.startswith("linux"):
+        _FONTS_REGISTERED = _register_linux_fonts()
+        return _FONTS_REGISTERED
+
+    if sys.platform == "darwin":
+        _FONTS_REGISTERED = _register_macos_fonts()
+        return _FONTS_REGISTERED
+
+    return False
 
 
 FONT_CREDITS_TEXT = (

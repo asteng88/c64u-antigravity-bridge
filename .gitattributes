@@ -1,2 +1,4 @@
 *.bat text eol=crlf
 *.cmd text eol=crlf
+*.sh text eol=lf
+*.desktop text eol=lf

@@ -43,13 +43,26 @@ LOAD [F3]  ──▶  BUILD [F7]  ──▶  RUN ON C64U [F5]  (or Export .TAP /
 - **Optional AI CLI:** **Google Antigravity CLI (`agy`)** or **Claude Code CLI (`claude`)**
 
 ### First-Time Setup
-Run the automated setup script from the repository folder:
+For complete cross-platform installation instructions (**Windows, Fedora 45 / Linux, and macOS**) and the zero-dependency standalone installer, see **[SETUP_GUIDE.md](SETUP_GUIDE.md)**:
+
+```bash
+# Linux (Fedora 45, Ubuntu, Arch) & macOS — one-command standalone installer:
+curl -fsSL https://raw.githubusercontent.com/asteng88/c64u-antigravity-bridge/main/install.sh | bash
+```
+
+```powershell
+# Windows PowerShell — one-command standalone installer:
+irm https://raw.githubusercontent.com/asteng88/c64u-antigravity-bridge/main/install.ps1 | iex
+```
+
+Or from a cloned repository:
 
 ```powershell
 # Windows PowerShell
 .\setup.ps1
 
-# Or cross-platform Python wizard
+# Or cross-platform standalone installer / Python wizard
+python install_c64u_studio.py
 python setup_bridge.py
 ```
 

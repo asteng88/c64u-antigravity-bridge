@@ -12,7 +12,7 @@ An authentic **Commodore 64 Ultimate Multi-Language IDE (`C64U Studio`)**, compl
 
 > **Code in 6502 Assembly, C (Oscar64), or Python — or prompt Antigravity / Claude Code directly inside a Commodore 64 CRT screen — and deploy via sub-second DMA (`F5`) or persistent FTP (`DEPLOY FTP`) to real C64U silicon.**
 
-📖 **[Read the Complete Illustrated User Manual (`USER_MANUAL.md`)](USER_MANUAL.md)** *(also available anytime inside C64U Studio under **Help → User Manual**)*
+📖 **[Read the Complete Illustrated User Manual (`USER_MANUAL.md`)](USER_MANUAL.md)** · 🛠️ **[Cross-Platform Installation & Setup Guide (`SETUP_GUIDE.md`)](SETUP_GUIDE.md)** *(manual also available inside C64U Studio under **Help → User Manual**)*
 
 ![C64U Studio Modern Mode IDE](screenshots/manual/02_modern_ide_asm_editor.png)
 

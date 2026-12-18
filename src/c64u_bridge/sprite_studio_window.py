@@ -299,13 +299,9 @@ class SpriteStudioWindow:
             self.action_scan_game_sprites()
 
         # Start Sprite Studio maximized/zoomed for maximum canvas & toolbar workspace
-        try:
-            win.state("zoomed")
-        except tk.TclError:
-            try:
-                win.attributes("-zoomed", True)
-            except tk.TclError:
-                pass
+        from .platform_ui import maximize_window
+
+        maximize_window(win)
 
         return win
 
@@ -2220,10 +2216,10 @@ class SpriteStudioWindow:
             self._set_status(msg)
 
     def action_paste_clipboard_image(self) -> None:
-        try:
-            from PIL import ImageGrab
+        from .platform_ui import grab_clipboard_image
 
-            grabbed = ImageGrab.grabclipboard()
+        try:
+            grabbed = grab_clipboard_image()
         except Exception as exc:
             msg = f"✗ Clipboard image read unavailable: {exc}"
             if self.import_status_lbl:
@@ -2231,11 +2227,6 @@ class SpriteStudioWindow:
             self._set_status(msg)
             return
 
-        if isinstance(grabbed, list) and grabbed:
-            first = Path(str(grabbed[0]))
-            if first.is_file():
-                self.import_image_bytes(first.read_bytes(), source_label=first.name)
-                return
         if isinstance(grabbed, Image.Image):
             buf = io.BytesIO()
             grabbed.save(buf, format="PNG")

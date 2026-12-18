@@ -152,6 +152,7 @@ from .ide_tools_windows import (
     DebuggerWindow,
     PetsciiPickerModal,
 )
+from .platform_ui import maximize_window
 from .screen import format_screen
 from .sid_compiler import compile_sid_source
 from .sid_decompiler import SidDecompileError, decompile_sid_file
@@ -2979,6 +2980,14 @@ class C64StudioApp:
         # Studio logs failures centrally via _handle_compile_failure() with full AI & editor context
         self.compiler = CrossCompiler(log_errors=False)
         self._studio_settings = load_studio_settings()
+        self.auto_check_updates: bool = bool(self._studio_settings.get("auto_check_updates", True))
+        self.skipped_update_version: str = str(self._studio_settings.get("skipped_update_version") or "").strip()
+        try:
+            from .updater import cleanup_old_executable
+
+            cleanup_old_executable()
+        except Exception:
+            pass
         saved_c64u_host = str(self._studio_settings.get("c64u_host") or "").strip() or None
         saved_c64u_port_raw = self._studio_settings.get("c64u_port")
         try:
@@ -3151,10 +3160,7 @@ class C64StudioApp:
         self._update_mode_badge()
 
         if start_maximized:
-            try:
-                self.root.state("zoomed")
-            except tk.TclError:
-                pass
+            maximize_window(self.root)
 
         self._finish_boot_sequence()
         if not skip_boot:
@@ -3271,6 +3277,7 @@ class C64StudioApp:
                 "HELP",
                 [
                     ("btn-user-manual", "USER MANUAL  [DOC]", self.action_show_user_manual),
+                    ("btn-check-updates", "CHECK UPDATES [UPD]", self.action_check_for_updates),
                     ("btn-presets", "PRESET DEMOS  [F2]", self.action_open_presets),
                     ("btn-help", "GUIDE/CREDITS [F1]", self.action_show_help),
                     ("btn-settings", "SETTINGS     [^,]", self.action_open_settings),
@@ -8285,7 +8292,7 @@ class C64StudioApp:
         try:
             self.root.attributes("-fullscreen", self.is_fullscreen)
             if not self.is_fullscreen:
-                self.root.state("zoomed")
+                maximize_window(self.root)
         except tk.TclError:
             pass
 
@@ -11588,6 +11595,75 @@ class C64StudioApp:
         center_popup(dlg)
         return dlg
 
+    def action_check_for_updates(self, *, user_initiated: bool = True) -> None:
+        """Check GitHub Releases for a newer version of C64U Studio and show UpdateDialog."""
+        from .update_dialog import UpdateDialog
+        from .updater import CheckStatus, check_for_updates
+        from .version import APP_VERSION
+
+        if user_initiated:
+            self._write_log(f"Checking GitHub Releases for updates (current: v{APP_VERSION})...")
+            self.notify("CHECKING FOR C64U STUDIO UPDATES...")
+
+        def _handle_result(res) -> None:
+            if not self.root.winfo_exists():
+                return
+            if res.status == CheckStatus.UPDATE_AVAILABLE and res.release is not None:
+                if not user_initiated and self.skipped_update_version == res.release.version:
+                    return
+
+                def _on_skip(ver: str) -> None:
+                    self.skipped_update_version = ver
+                    self._studio_settings["skipped_update_version"] = ver
+                    save_studio_settings({"skipped_update_version": ver})
+                    self._write_log(f"Skipped update prompt for C64U Studio v{ver}.")
+
+                def _on_prepare_relaunch() -> None:
+                    try:
+                        if self._get_dirty_tabs():
+                            self.action_save_all_files()
+                    except Exception:
+                        pass
+
+                upd = UpdateDialog(
+                    self,
+                    res.release,
+                    on_skip_version=_on_skip,
+                    on_prepare_relaunch=_on_prepare_relaunch,
+                )
+                self._last_update_dialog = upd
+                dlg = upd.show_tk()
+                center_popup(dlg)
+                return
+
+            if not user_initiated:
+                return
+
+            if res.status == CheckStatus.UP_TO_DATE:
+                msg = f"C64U Studio v{res.current_version} is up to date!"
+                self._write_log(f"✓ {msg}")
+                self.notify(msg.upper(), severity="information")
+            elif res.status == CheckStatus.NO_RELEASES:
+                msg = f"No GitHub releases published yet (running v{res.current_version})."
+                self._write_log(msg)
+                self.notify(msg.upper(), severity="information")
+            else:
+                err = res.error or "Could not check for updates."
+                self._write_log(f"! Update check failed: {err}")
+                self.notify(f"UPDATE CHECK FAILED: {err}", severity="warning")
+
+        def _worker() -> None:
+            res = check_for_updates(current_version=APP_VERSION)
+            if getattr(self, "_in_mainloop", False):
+                self.root.after(0, lambda r=res: _handle_result(r))
+            else:
+                _handle_result(res)
+
+        if getattr(self, "_in_mainloop", False):
+            threading.Thread(target=_worker, name="c64u-update-check", daemon=True).start()
+        else:
+            _worker()
+
 
     def action_validation_report(self) -> None:
         """Capture and log an on-demand C64U Hardware & Deployment Validation Report."""
@@ -13008,6 +13084,8 @@ class C64StudioApp:
         """Start the Tkinter main event loop."""
         self._in_mainloop = True
         self.check_bridge_status()
+        if self.auto_check_updates:
+            self.root.after(3000, lambda: self.action_check_for_updates(user_initiated=False))
         self.root.mainloop()
 
 

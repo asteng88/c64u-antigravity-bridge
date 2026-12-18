@@ -21,6 +21,8 @@ import tkinter as tk
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from .platform_ui import default_ui_font
+
 
 def _import_modernttk():
     try:
@@ -30,7 +32,7 @@ def _import_modernttk():
         candidates = [
             Path(os.getenv("MODERNTTK_PATH", "")) if os.getenv("MODERNTTK_PATH") else None,
             Path(__file__).resolve().parents[3] / "ModernTtk",
-            Path("p:/ModernTtk"),
+            Path("p:/ModernTtk") if os.name == "nt" else None,
         ]
         for cand in candidates:
             if cand and (cand / "modernttk" / "__init__.py").is_file():
@@ -1000,6 +1002,7 @@ MENU_ITEM_ICONS: Dict[str, str] = {
     "btn-gd-sim": "music",
     "btn-presets": "sparkles",
     "btn-user-manual": "book_text",
+    "btn-check-updates": "cloud_download",
     "btn-help": "info",
     "btn-settings": "settings",
     "btn-agy-setup": "settings",
@@ -1133,7 +1136,7 @@ class ModalStyle:
         self.retro_font = str(retro_theme.get("font_family", "Courier New"))
         self.code_font = pick_modern_code_font() if self.is_modern else self.retro_font
         self.ui_font = (
-            getattr(self.palette, "font_family", "Segoe UI")
+            getattr(self.palette, "font_family", default_ui_font())
             if self.is_modern and self.palette is not None
             else self.retro_font
         )

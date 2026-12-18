@@ -3,7 +3,9 @@ C64U Antigravity Bridge
 Connecting Google Antigravity to the Commodore 64 Ultimate (C64U) for real-time 6502 development.
 """
 
-__version__ = "0.2.3"
+from .version import APP_VERSION
+
+__version__ = APP_VERSION
 __author__ = "Andrew Thomas"
 
 from .asm_advisor import (
