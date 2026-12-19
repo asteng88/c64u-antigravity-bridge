@@ -8823,6 +8823,154 @@ class C64StudioApp:
             self.prompt_lbl.configure(text=prompt_val)
             self._draw_bottom_deck()
 
+    def show_completion_popup(
+        self,
+        title: str,
+        message: str,
+        *,
+        detail: str = "",
+        severity: str = "success",
+        force_show: bool = False,
+    ) -> Optional[tk.Toplevel]:
+        """Display a theme-aware completion popup with an OK button to dismiss.
+
+        Automatically records ``self._last_completion_popup`` for verification and renders the
+        popup window during interactive desktop sessions (or when ``force_show=True``).
+        """
+        self._last_completion_popup = (title, message, detail)
+        if not self.root.winfo_exists():
+            return None
+        if not force_show and not getattr(self, "_in_mainloop", False):
+            return None
+
+        prev = getattr(self, "_last_completion_dialog", None)
+        if prev is not None:
+            try:
+                if prev.winfo_exists():
+                    prev.destroy()
+            except tk.TclError:
+                pass
+
+        modern = self.is_modern_ui()
+        theme = THEMES.get(self.current_theme) or next(iter(THEMES.values()))
+        if modern:
+            bg = "#0F172A"
+            card = "#1E293B"
+            border = "#334155"
+            fg = "#F8FAFC"
+            muted = "#94A3B8"
+            accent = "#EF4444" if severity == "error" else ("#F59E0B" if severity == "warning" else "#10B981")
+            btn_bg = "#2563EB" if severity != "error" else "#DC2626"
+            btn_fg = "#FFFFFF"
+            ui_font = "Segoe UI" if os.name == "nt" else "DejaVu Sans"
+        else:
+            bg = str(theme.get("border_idle", "#70A4B2"))
+            card = str(theme.get("paper", "#352879"))
+            border = str(theme.get("accent", "#B8C76F"))
+            fg = str(theme.get("ink", "#70A4B2"))
+            muted = str(theme.get("gutter_fg", "#6C5EB5"))
+            accent = str(
+                theme.get("danger", "#9A6759")
+                if severity == "error"
+                else (theme.get("warning", "#B8C76F") if severity == "warning" else theme.get("success", "#9AD284"))
+            )
+            btn_bg = str(theme.get("button_bg", "#70A4B2"))
+            btn_fg = str(theme.get("button_fg", "#352879"))
+            ui_font = getattr(self, "font_family", "Consolas")
+
+        dlg = tk.Toplevel(self.root)
+        dlg.title(title)
+        dlg.configure(bg=bg)
+        dlg.transient(self.root)
+        dlg.resizable(False, False)
+        self._last_completion_dialog = dlg
+
+        outer = tk.Frame(
+            dlg,
+            bg=card,
+            highlightbackground=accent if not modern else border,
+            highlightthickness=2 if not modern else 1,
+        )
+        outer.pack(fill="both", expand=True, padx=14, pady=14)
+        inner = tk.Frame(outer, bg=card)
+        inner.pack(fill="both", expand=True, padx=20, pady=16)
+
+        badge_icon = "✗" if severity == "error" else ("!" if severity == "warning" else "✓")
+        tk.Label(
+            inner,
+            text=f"{badge_icon}  {title.upper() if not modern else title}",
+            bg=card,
+            fg=accent,
+            font=(ui_font, 12, "bold"),
+            anchor="w",
+        ).pack(fill="x", pady=(0, 8))
+
+        tk.Label(
+            inner,
+            text=message,
+            bg=card,
+            fg=fg,
+            font=(ui_font, 10),
+            justify="left",
+            wraplength=440,
+            anchor="w",
+        ).pack(fill="x", pady=(0, 6 if detail else 14))
+
+        if detail:
+            tk.Label(
+                inner,
+                text=detail,
+                bg=card,
+                fg=muted,
+                font=("Consolas", 9) if (modern and os.name == "nt") else (ui_font, 9),
+                justify="left",
+                wraplength=440,
+                anchor="w",
+            ).pack(fill="x", pady=(0, 14))
+
+        def _dismiss(_event: Any = None) -> None:
+            try:
+                if dlg.winfo_exists():
+                    dlg.grab_release()
+                    dlg.destroy()
+            except tk.TclError:
+                pass
+
+        btn_row = tk.Frame(inner, bg=card)
+        btn_row.pack(fill="x")
+        ok_btn = tk.Button(
+            btn_row,
+            text="OK",
+            command=_dismiss,
+            bg=btn_bg,
+            fg=btn_fg,
+            activebackground=btn_bg,
+            activeforeground=btn_fg,
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            padx=28,
+            pady=7,
+            font=(ui_font, 10, "bold"),
+            cursor="hand2",
+        )
+        ok_btn.pack(side="right")
+        dlg._ok_button = ok_btn  # type: ignore[attr-defined]
+
+        dlg.protocol("WM_DELETE_WINDOW", _dismiss)
+        dlg.bind("<Return>", _dismiss)
+        dlg.bind("<Escape>", _dismiss)
+        dlg.bind("<space>", _dismiss)
+        dlg.update_idletasks()
+        center_popup(dlg)
+        try:
+            dlg.lift()
+            dlg.grab_set()
+            ok_btn.focus_set()
+        except tk.TclError:
+            pass
+        return dlg
+
     def _write_log(self, line: str) -> None:
         clean = re.sub(r"\[/?[a-zA-Z0-9_ ]+\]", "", line)
         if self.root.winfo_exists():
@@ -9719,6 +9867,11 @@ class C64StudioApp:
             if len(saved_names) > 3:
                 summary += f" (+{len(saved_names) - 3})"
             self.notify(f"SAVED {summary.upper()}")
+            self.show_completion_popup(
+                "Save Complete",
+                f"Saved {len(saved_names)} file(s) successfully.",
+                detail=summary,
+            )
         return True
 
     def _confirm_save_before_compile(self, on_proceed: Callable[[bool], None]) -> None:
@@ -10118,6 +10271,12 @@ class C64StudioApp:
             self._set_stage(max(self.stage, 2))
             if on_done:
                 on_done(self.binary_source)
+            else:
+                self.show_completion_popup(
+                    "Build Complete",
+                    f"{self.binary_source.name} is built and up to date.",
+                    detail=str(self.binary_source),
+                )
             return
         if not _skip_save_prompt and self._get_dirty_tabs():
             self._confirm_save_before_compile(
@@ -10202,6 +10361,12 @@ class C64StudioApp:
                 self._set_stage(2)
                 if on_done:
                     on_done(out_prg)
+                else:
+                    self.show_completion_popup(
+                        "Build Complete",
+                        f"BASIC build completed: {out_prg.name} ({bas_res.byte_size} bytes, {bas_res.line_count} lines).",
+                        detail=str(out_prg),
+                    )
             else:
                 err_txt = "\n".join(bas_res.errors) or "BASIC V2 / pBASIC compilation failed."
                 self._handle_compile_failure("BASIC V2 / pBASIC COMPILE", err_txt, "basic")
@@ -10263,6 +10428,12 @@ class C64StudioApp:
                 self._set_stage(2)
                 if on_done:
                     on_done(out_prg)
+                else:
+                    self.show_completion_popup(
+                        "Build Complete",
+                        f"Compiled {out_prg.name} ({sz:,} bytes) via {detected_cc.upper()}.",
+                        detail=str(out_prg),
+                    )
             else:
                 err = comp_res.error_message or comp_res.stderr or comp_res.stdout
                 self._handle_compile_failure(f"C / {detected_cc.upper()} COMPILE", err, "c")
@@ -10313,6 +10484,12 @@ class C64StudioApp:
             self._set_stage(2)
             if on_done:
                 on_done(out_prg)
+            else:
+                self.show_completion_popup(
+                    "Build Complete",
+                    f"Assembled {out_prg.name} ({sz:,} bytes) successfully.",
+                    detail=str(out_prg),
+                )
         else:
             err = comp_res.error_message or comp_res.stderr or comp_res.stdout
             stage_lbl = "6502 ASM COMPILE" if self.file_mode == "asm" else "PYTHON → 6502 ASM COMPILE"
@@ -10400,6 +10577,11 @@ class C64StudioApp:
                     self._write_log(report.format_report(include_full_screen=True)),
                     self.notify(f"RUNNING ON C64U ({sz} BYTES)"),
                     self._set_stage(3),
+                    self.show_completion_popup(
+                        "C64U Run Complete",
+                        f"Uploaded and launched {prg_path.name} ({sz:,} bytes) on the C64U.",
+                        detail=str(prg_path),
+                    ),
                 ))
             except Exception as exc:
                 src_for_val = self.loaded_file if (self.loaded_file and self.loaded_file.is_file()) else None
@@ -10902,6 +11084,12 @@ class C64StudioApp:
             self._set_stage(2)
             if on_done:
                 on_done(res.output_sid)
+            else:
+                self.show_completion_popup(
+                    "SID Build Complete",
+                    f"Compiled {res.output_sid.name} ({res.payload_size:,} bytes) successfully.",
+                    detail=str(res.output_sid),
+                )
             return True
         except Exception as exc:
             self._handle_compile_failure("SID MUSIC COMPILE (.SID)", str(exc), lang_mode)
@@ -10923,6 +11111,11 @@ class C64StudioApp:
             self._write_log(f"✓ Playing {path.name} on C64U SID Player: {res}")
             self.notify(f"PLAYING {path.name.upper()} ON C64U")
             self._set_stage(3)
+            self.show_completion_popup(
+                "SID Playback Started",
+                f"Uploaded and playing {path.name} on the C64U SID Player.",
+                detail=str(path),
+            )
         except Exception as exc:
             self._write_log(f"C64U SID playback failed: {exc}")
             self.notify(f"SID PLAYBACK FAILED: {exc}", severity="error")
@@ -11111,6 +11304,13 @@ class C64StudioApp:
                 self._set_stage(max(self.stage, 2))
                 if on_done:
                     on_done(prg)
+                else:
+                    detail_txt = str(prg or crt_out or sid or target)
+                    self.show_completion_popup(
+                        f"{tool.label.title()} Complete",
+                        f"{tool.label} completed successfully for {target.name}.",
+                        detail=detail_txt,
+                    )
 
             try:
                 self.root.after(0, _done)
@@ -11141,6 +11341,11 @@ class C64StudioApp:
             return False
         if tab.loaded_file is not None:
             self.notify(f'SAVED "{tab.loaded_file.name.upper()}"')
+            self.show_completion_popup(
+                "Save Complete",
+                f'Saved "{tab.loaded_file.name}" successfully.',
+                detail=str(tab.loaded_file),
+            )
         return True
 
     def action_save_assembly(self) -> None:
@@ -11162,6 +11367,11 @@ class C64StudioApp:
             self._write_log(f"✓ Saved C/C++ source to {out_c}")
             self.notify(f'SAVED "{out_c.name.upper()}"')
             self._update_mode_badge()
+            self.show_completion_popup(
+                "Save Complete",
+                f'Saved "{out_c.name}" successfully.',
+                detail=str(out_c),
+            )
             return
 
         current_text = self.asm_text.get("1.0", "end-1c") or self.last_asm
@@ -11178,6 +11388,11 @@ class C64StudioApp:
         self._write_log(f"✓ Saved 6502 assembly to {out_file}")
         self.notify(f'SAVED "{out_file.name.upper()}"')
         self._update_mode_badge()
+        self.show_completion_popup(
+            "Save Complete",
+            f'Saved "{out_file.name}" successfully.',
+            detail=str(out_file),
+        )
 
     def action_export_hyperload(self) -> None:
         """Build, then write a .tap with the HYPERLOAD fast loader and border stripes."""
@@ -11192,6 +11407,11 @@ class C64StudioApp:
                 self._write_log(f"✓ HYPERLOAD Cassette Image Generated: {out_tap} ({sz} bytes)")
                 self._write_log(res.output)
                 self.notify(f"EXPORTED {out_tap.name.upper()} WITH HYPERLOAD ({sz} BYTES)")
+                self.show_completion_popup(
+                    "Export Complete",
+                    f"Exported {out_tap.name} with HYPERLOAD ({sz:,} bytes).",
+                    detail=str(out_tap),
+                )
             else:
                 self._write_log(f"HYPERLOAD Export Error: {res.output}")
                 self.notify(f"HYPERLOAD EXPORT ERROR: {res.output.splitlines()[-1] if res.output else 'see log'}",
@@ -11210,6 +11430,11 @@ class C64StudioApp:
                 sz = out_tap.stat().st_size
                 self._write_log(f"✓ TAP Cassette Image Generated: {out_tap} ({sz} bytes)")
                 self.notify(f"EXPORTED {out_tap.name.upper()} ({sz} BYTES)")
+                self.show_completion_popup(
+                    "Export Complete",
+                    f"Exported TAP cassette image {out_tap.name} ({sz:,} bytes).",
+                    detail=str(out_tap),
+                )
             except Exception as exc:
                 self._write_log(f"TAP Export Error: {exc}")
                 self.notify(f"TAP EXPORT ERROR: {exc}", severity="error")
@@ -11227,6 +11452,11 @@ class C64StudioApp:
                 sz = out_d64.stat().st_size
                 self._write_log(f"✓ 1541 D64 Disk Image Generated: {out_d64} ({sz} bytes)")
                 self.notify(f"COMPILED {out_d64.name.upper()} ({sz} BYTES)")
+                self.show_completion_popup(
+                    "Export Complete",
+                    f"Created 1541 disk image {out_d64.name} ({sz:,} bytes).",
+                    detail=str(out_d64),
+                )
             except Exception as exc:
                 self._write_log(f"D64 Packaging Error: {exc}")
                 self.notify(f"D64 EXPORT ERROR: {exc}", severity="error")
@@ -11246,6 +11476,11 @@ class C64StudioApp:
                 sz = out_crt.stat().st_size
                 self._write_log(f"✓ EasyFlash CRT Cartridge Generated: {out_crt} ({sz} bytes) + {cfg.name}")
                 self.notify(f"COMPILED {out_crt.name.upper()} ({sz} BYTES)")
+                self.show_completion_popup(
+                    "Export Complete",
+                    f"Created EasyFlash cartridge {out_crt.name} ({sz:,} bytes).",
+                    detail=f"{out_crt}\n{cfg.name}",
+                )
             except Exception as exc:
                 self._write_log(f"CRT Packaging Error: {exc}")
                 self.notify(f"CRT EXPORT ERROR: {exc}", severity="error")
@@ -11282,6 +11517,11 @@ class C64StudioApp:
                     if res.ok:
                         self._write_log(f"✓ {res.summary()}")
                         self.notify(f"FTP DEPLOYED {len(res.uploaded_files)} FILE(S) TO {res.remote_dir}")
+                        self.show_completion_popup(
+                            "FTP Deploy Complete",
+                            f"Uploaded {len(res.uploaded_files)} file(s) to C64U storage ({res.remote_dir}).",
+                            detail=", ".join(res.uploaded_files),
+                        )
                     else:
                         self._write_log(f"✗ {res.summary()}")
                         self.notify(f"FTP DEPLOY FAILED: {res.error}", severity="error")
@@ -12801,6 +13041,12 @@ class C64StudioApp:
                 self._write_agy_chat(f"✗ Error: {res.error_message}")
                 self._write_log(f"✗ {disp_name} Error: {res.error_message}")
                 self.notify(f"{tag} CLI ERROR (SEE AI CONSOLE)", severity="error")
+                self.show_completion_popup(
+                    "AI Finished (Error)",
+                    f"{disp_name} encountered an error.",
+                    detail=res.error_message[:260],
+                    severity="error",
+                )
                 return
 
             block = res.primary_code_block
@@ -12816,6 +13062,11 @@ class C64StudioApp:
                     )
                 else:
                     self.notify(f"{tag} UPDATED {latest_file.name.upper()}")
+                self.show_completion_popup(
+                    "AI Finished",
+                    f"{disp_name} finished updating {len(res.touched_files)} file(s).",
+                    detail=", ".join(p.name for p in res.touched_files[:4]),
+                )
             elif block is not None:
                 self.last_agy_code_block = block
                 line_cnt = len(block.code.splitlines())
@@ -12827,12 +13078,26 @@ class C64StudioApp:
                 )
                 if self.agy_auto_apply_var.get():
                     self._apply_extracted_code_block(block, target_tab_id=origin_tab_id)
+                    self.show_completion_popup(
+                        "AI Finished",
+                        f"{disp_name} finished and applied {block.studio_mode.upper()} code ({line_cnt} lines) to the editor.",
+                    )
                 else:
                     self.switch_tab("tab-agy")
                     self.notify(f"{tag} {block.studio_mode.upper()} CODE READY — CLICK APPLY")
+                    self.show_completion_popup(
+                        "AI Finished",
+                        f"{disp_name} generated {block.studio_mode.upper()} code ({line_cnt} lines).",
+                        detail="Click Apply in the AI Console to load it into the editor.",
+                    )
             else:
                 self.switch_tab("tab-agy")
                 self.notify(f"{tag} RESPONSE RECEIVED")
+                self.show_completion_popup(
+                    "AI Finished",
+                    f"{disp_name} has finished responding.",
+                    detail="Check the AI Console for the full response.",
+                )
 
         model_id = self.agy_model_var.get().strip() if hasattr(self, "agy_model_var") else ""
 

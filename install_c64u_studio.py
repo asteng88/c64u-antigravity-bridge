@@ -40,6 +40,7 @@ if "-c" in _sys.argv[1:]:
         raise SystemExit(0)
 
 import argparse
+import datetime
 import hashlib
 import json
 import os
@@ -65,6 +66,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+INSTALLER_VERSION = "0.3.1"
+APP_DISPLAY_NAME = "C64U Studio"
+APP_PUBLISHER = "Andrew Thomas (C64U Studio)"
+WINDOWS_UNINSTALL_REG_SUBKEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\C64U-Studio"
+INSTALL_MANIFEST_FILENAME = ".c64u_install_manifest.json"
 GITHUB_REPO = os.getenv("C64_STUDIO_GITHUB_REPO", "asteng88/c64u-studio")
 GITHUB_LATEST_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_REPO_GIT_URL = f"https://github.com/{GITHUB_REPO}.git"
@@ -85,6 +91,20 @@ class PlatformInfo:
     arch: str  # "x64", "arm64"
     distro_id: str  # e.g. "fedora", "ubuntu", "debian", "arch", "opensuse", ""
     pkg_manager: str  # "dnf", "apt", "pacman", "zypper", "brew", "winget", ""
+
+
+@dataclass
+class InstalledAppInfo:
+    """Metadata for a previously installed C64U Studio instance discovered on the host."""
+
+    install_dir: Path
+    version: str = ""
+    source: str = ""  # "registry", "manifest", "desktop", "default_dir", "selected_dir"
+    manifest_path: Optional[Path] = None
+    uninstaller_path: Optional[Path] = None
+    shortcuts: List[str] = field(default_factory=list)
+    fonts: List[str] = field(default_factory=list)
+    registry_key: str = ""
 
 
 @dataclass
@@ -1220,21 +1240,456 @@ def _user_desktop_dir(plat: PlatformInfo) -> Optional[Path]:
     return Path.home() / "Desktop"
 
 
+def user_install_manifest_path(plat: PlatformInfo) -> Path:
+    """Return the OS-standard per-user installation manifest path for C64U Studio."""
+    if plat.os_name == "windows":
+        base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+        return base / "C64U-Studio-Installer" / "install_manifest.json"
+    if plat.os_name == "macos":
+        return Path.home() / "Library" / "Application Support" / "C64U-Studio" / "install_manifest.json"
+    xdg_cfg = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(xdg_cfg).expanduser() if (xdg_cfg and xdg_cfg.strip()) else (Path.home() / ".config")
+    return base / "c64u-studio" / "install_manifest.json"
+
+
+def user_studio_settings_path() -> Path:
+    """Return the C64U Studio user settings JSON file path."""
+    override = os.environ.get("C64U_STUDIO_SETTINGS")
+    if override and override.strip():
+        return Path(override.strip()).expanduser()
+    return Path.home() / ".config" / "c64u-studio" / "studio_settings.json"
+
+
+def is_c64u_install_dir(path: Path) -> bool:
+    """Return True if ``path`` looks like an existing C64U Studio installation folder."""
+    if not path.is_dir():
+        return False
+    markers = (
+        path / INSTALL_MANIFEST_FILENAME,
+        path / "C64U-Studio.exe",
+        path / "C64U-Studio",
+        path / "C64U-Studio.app",
+        path / "C64U-Studio.bat",
+        path / "c64u-studio.sh",
+        path / "C64U-Studio-Setup.exe",
+        path / "C64U-Studio-Setup",
+        path / "C64U-Studio-Uninstall.exe",
+        path / "C64U-Studio-Uninstall",
+        path / "src" / "c64u_studio" / "c64_studio.py",
+    )
+    return any(m.exists() for m in markers)
+
+
+def _read_installed_version(install_dir: Path, fallback: str = "") -> str:
+    vf = install_dir / "VERSION"
+    if vf.is_file():
+        try:
+            txt = vf.read_text(encoding="utf-8", errors="ignore").strip()
+            if txt:
+                return txt.splitlines()[0].strip()
+        except OSError:
+            pass
+    mf = install_dir / INSTALL_MANIFEST_FILENAME
+    if mf.is_file():
+        try:
+            data = json.loads(mf.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("version"):
+                return str(data["version"]).strip()
+        except Exception:
+            pass
+    return fallback
+
+
+def _is_safe_uninstall_dir(path: Path) -> bool:
+    """Guard against ever recursively deleting a broad system or user root folder."""
+    try:
+        resolved = path.expanduser().resolve()
+    except OSError:
+        return False
+    if resolved == resolved.parent:
+        return False
+    home = Path.home().resolve()
+    forbidden = {
+        home,
+        home / "Desktop",
+        home / "Documents",
+        home / "Downloads",
+        home / "Pictures",
+        home / "Music",
+        home / "Videos",
+        home / "Applications",
+        home / "AppData",
+        home / "AppData" / "Local",
+        home / "AppData" / "Roaming",
+        home / ".local",
+        home / ".local" / "bin",
+        home / ".local" / "share",
+        home / ".config",
+        Path("/"),
+        Path("/home"),
+        Path("/root"),
+        Path("/usr"),
+        Path("/usr/local"),
+        Path("/opt"),
+        Path("/etc"),
+        Path("/var"),
+        Path("/bin"),
+        Path("/tmp"),
+    }
+    for env_key in ("LOCALAPPDATA", "APPDATA", "ProgramFiles", "ProgramFiles(x86)", "SystemRoot", "USERPROFILE"):
+        val = os.environ.get(env_key)
+        if val:
+            try:
+                forbidden.add(Path(val).resolve())
+            except OSError:
+                pass
+    if resolved in forbidden:
+        return False
+    if resolved in home.parents:
+        return False
+    return True
+
+
+def _estimate_dir_size_kb(root: Path) -> int:
+    total = 0
+    try:
+        for item in root.rglob("*"):
+            if item.is_file() and not item.is_symlink():
+                try:
+                    total += item.stat().st_size
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return max(1, total // 1024)
+
+
+def _read_windows_uninstall_registry() -> Optional[Dict[str, str]]:
+    """Read HKCU Uninstall registration for C64U Studio on Windows."""
+    if os.name != "nt":
+        return None
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, WINDOWS_UNINSTALL_REG_SUBKEY) as key:
+            out: Dict[str, str] = {}
+            for name in ("DisplayName", "DisplayVersion", "InstallLocation", "UninstallString", "DisplayIcon"):
+                try:
+                    val, _typ = winreg.QueryValueEx(key, name)
+                    out[name] = str(val)
+                except OSError:
+                    pass
+            return out if out else None
+    except OSError:
+        return None
+
+
+def _write_windows_uninstall_registry(
+    install_dir: Path,
+    version: str,
+    uninstaller_path: Optional[Path],
+    icon_path: Optional[Path],
+) -> bool:
+    """Register C64U Studio in Windows Settings -> Apps -> Installed Apps (HKCU)."""
+    if os.name != "nt":
+        return False
+    try:
+        import winreg
+
+        uninst_exe = str(uninstaller_path) if uninstaller_path is not None else str(install_dir / "C64U-Studio-Uninstall.exe")
+        uninstall_cmd = f'"{uninst_exe}" --uninstall --install-dir "{install_dir}"'
+        quiet_cmd = f'"{uninst_exe}" --uninstall --yes --install-dir "{install_dir}"'
+        modify_cmd = f'"{uninst_exe}" --install-dir "{install_dir}"'
+        icon_val = str(icon_path) if (icon_path is not None and icon_path.is_file()) else str(install_dir / "C64U-Studio.exe")
+        size_kb = _estimate_dir_size_kb(install_dir)
+        install_date = datetime.date.today().strftime("%Y%m%d")
+
+        with winreg.CreateKeyEx(
+            winreg.HKEY_CURRENT_USER,
+            WINDOWS_UNINSTALL_REG_SUBKEY,
+            0,
+            winreg.KEY_SET_VALUE,
+        ) as key:
+            winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, APP_DISPLAY_NAME)
+            winreg.SetValueEx(key, "DisplayVersion", 0, winreg.REG_SZ, version or INSTALLER_VERSION)
+            winreg.SetValueEx(key, "Publisher", 0, winreg.REG_SZ, APP_PUBLISHER)
+            winreg.SetValueEx(key, "InstallLocation", 0, winreg.REG_SZ, str(install_dir))
+            winreg.SetValueEx(key, "DisplayIcon", 0, winreg.REG_SZ, icon_val)
+            winreg.SetValueEx(key, "UninstallString", 0, winreg.REG_SZ, uninstall_cmd)
+            winreg.SetValueEx(key, "QuietUninstallString", 0, winreg.REG_SZ, quiet_cmd)
+            winreg.SetValueEx(key, "ModifyPath", 0, winreg.REG_SZ, modify_cmd)
+            winreg.SetValueEx(key, "URLInfoAbout", 0, winreg.REG_SZ, "https://github.com/asteng88/C64U-Studio")
+            winreg.SetValueEx(key, "InstallDate", 0, winreg.REG_SZ, install_date)
+            winreg.SetValueEx(key, "EstimatedSize", 0, winreg.REG_DWORD, int(size_kb))
+            winreg.SetValueEx(key, "NoModify", 0, winreg.REG_DWORD, 0)
+            winreg.SetValueEx(key, "NoRepair", 0, winreg.REG_DWORD, 1)
+        return True
+    except OSError:
+        return False
+
+
+def _delete_windows_uninstall_registry() -> bool:
+    """Remove C64U Studio's HKCU Uninstall registration on Windows."""
+    if os.name != "nt":
+        return False
+    try:
+        import winreg
+
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, WINDOWS_UNINSTALL_REG_SUBKEY)
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return False
+
+
+def _load_manifest_file(manifest_path: Path) -> Optional[Dict[str, Any]]:
+    if not manifest_path.is_file():
+        return None
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def _info_from_manifest(data: Dict[str, Any], manifest_path: Path, source: str) -> Optional[InstalledAppInfo]:
+    raw_dir = str(data.get("install_dir") or "").strip()
+    if not raw_dir:
+        return None
+    inst_dir = Path(raw_dir).expanduser()
+    uninst_raw = str(data.get("uninstaller_path") or "").strip()
+    version = str(data.get("version") or "").strip()
+    if inst_dir.is_dir():
+        version = _read_installed_version(inst_dir, fallback=version)
+    return InstalledAppInfo(
+        install_dir=inst_dir,
+        version=version,
+        source=source,
+        manifest_path=manifest_path,
+        uninstaller_path=Path(uninst_raw).expanduser() if uninst_raw else None,
+        shortcuts=[str(s) for s in (data.get("shortcuts") or []) if s],
+        fonts=[str(f) for f in (data.get("fonts") or []) if f],
+        registry_key=str(data.get("registry_key") or ""),
+    )
+
+
+def _detect_linux_desktop_install_dir() -> Optional[Path]:
+    """Fallback Linux detection via ~/.local/share/applications/c64u-studio.desktop or ~/.local/bin/c64u-studio."""
+    desktop_file = Path.home() / ".local" / "share" / "applications" / "c64u-studio.desktop"
+    if desktop_file.is_file():
+        try:
+            for line in desktop_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.startswith("Exec="):
+                    raw = line.split("=", 1)[1].strip()
+                    if raw.startswith('"') and '"' in raw[1:]:
+                        exe_str = raw[1:].split('"', 1)[0]
+                    else:
+                        exe_str = raw.split()[0]
+                    cand = Path(exe_str).expanduser().parent
+                    if is_c64u_install_dir(cand):
+                        return cand
+        except OSError:
+            pass
+    bin_link = Path.home() / ".local" / "bin" / "c64u-studio"
+    if bin_link.is_symlink():
+        try:
+            cand = bin_link.resolve().parent
+            if is_c64u_install_dir(cand):
+                return cand
+        except OSError:
+            pass
+    return None
+
+
+def detect_installation_at_dir(path: Path, plat: PlatformInfo) -> Optional[InstalledAppInfo]:
+    """Return ``InstalledAppInfo`` if ``path`` contains a C64U Studio installation."""
+    try:
+        resolved = path.expanduser().resolve()
+    except OSError:
+        resolved = path.expanduser()
+    if not is_c64u_install_dir(resolved):
+        return None
+    local_mf = resolved / INSTALL_MANIFEST_FILENAME
+    data = _load_manifest_file(local_mf)
+    if data:
+        info = _info_from_manifest(data, local_mf, "manifest")
+        if info is not None:
+            info.install_dir = resolved
+            return info
+    user_mf = user_install_manifest_path(plat)
+    udata = _load_manifest_file(user_mf)
+    if udata:
+        uinfo = _info_from_manifest(udata, user_mf, "manifest")
+        if uinfo is not None:
+            try:
+                if uinfo.install_dir.resolve() == resolved:
+                    return uinfo
+            except OSError:
+                pass
+    return InstalledAppInfo(
+        install_dir=resolved,
+        version=_read_installed_version(resolved),
+        source="selected_dir",
+    )
+
+
+def detect_existing_installation(
+    plat: PlatformInfo,
+    preferred_dir: Optional[Path] = None,
+) -> Optional[InstalledAppInfo]:
+    """Discover an existing C64U Studio installation from OS registrations, manifests, or default paths."""
+    if preferred_dir is not None:
+        direct = detect_installation_at_dir(preferred_dir, plat)
+        if direct is not None:
+            return direct
+
+    user_mf = user_install_manifest_path(plat)
+    user_data = _load_manifest_file(user_mf)
+
+    # 1. Windows Uninstall Registry (HKCU)
+    if plat.os_name == "windows":
+        reg = _read_windows_uninstall_registry()
+        if reg and reg.get("InstallLocation"):
+            reg_dir = Path(reg["InstallLocation"]).expanduser()
+            local_data = _load_manifest_file(reg_dir / INSTALL_MANIFEST_FILENAME)
+            merged_data = local_data or user_data or {}
+            if is_c64u_install_dir(reg_dir) or reg_dir.exists() or merged_data:
+                return InstalledAppInfo(
+                    install_dir=reg_dir,
+                    version=_read_installed_version(reg_dir, fallback=reg.get("DisplayVersion", "")),
+                    source="registry",
+                    manifest_path=user_mf if user_mf.is_file() else None,
+                    uninstaller_path=Path(str(merged_data.get("uninstaller_path"))).expanduser()
+                    if merged_data.get("uninstaller_path")
+                    else None,
+                    shortcuts=[str(s) for s in (merged_data.get("shortcuts") or []) if s],
+                    fonts=[str(f) for f in (merged_data.get("fonts") or []) if f],
+                    registry_key=f"HKCU\\{WINDOWS_UNINSTALL_REG_SUBKEY}",
+                )
+
+    # 2. OS-standard per-user install manifest
+    if user_data is not None:
+        info = _info_from_manifest(user_data, user_mf, "manifest")
+        if info is not None and (is_c64u_install_dir(info.install_dir) or info.install_dir.exists()):
+            return info
+
+    # 3. Linux .desktop / ~/.local/bin registration fallback
+    if plat.os_name == "linux":
+        lin_dir = _detect_linux_desktop_install_dir()
+        if lin_dir is not None:
+            return InstalledAppInfo(
+                install_dir=lin_dir,
+                version=_read_installed_version(lin_dir),
+                source="desktop",
+            )
+
+    # 4. Default platform install folder
+    def_dir = default_install_dir(plat)
+    if is_c64u_install_dir(def_dir):
+        return InstalledAppInfo(
+            install_dir=def_dir,
+            version=_read_installed_version(def_dir),
+            source="default_dir",
+        )
+
+    return None
+
+
+def install_uninstaller_copy(
+    install_dir: Path,
+    plat: PlatformInfo,
+    *,
+    dry_run: bool = False,
+    ctx: Optional[InstallContext] = None,
+) -> Optional[Path]:
+    """Install a local C64U-Studio-Uninstall binary/script inside ``install_dir``."""
+    log = ctx.log if ctx is not None else print
+    if dry_run:
+        return install_dir / ("C64U-Studio-Uninstall.exe" if plat.os_name == "windows" else "C64U-Studio-Uninstall")
+
+    if getattr(sys, "frozen", False):
+        src_exe = Path(sys.executable).resolve()
+        dst_name = "C64U-Studio-Uninstall.exe" if plat.os_name == "windows" else "C64U-Studio-Uninstall"
+        dst_exe = install_dir / dst_name
+        try:
+            if dst_exe.exists() and dst_exe.resolve() == src_exe:
+                return dst_exe
+        except OSError:
+            pass
+        try:
+            ensure_directory(dst_exe.parent)
+            shutil.copy2(src_exe, dst_exe)
+            if plat.os_name != "windows":
+                dst_exe.chmod(dst_exe.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+            log(f"  Installed standalone uninstaller:  {dst_exe}")
+            return dst_exe
+        except OSError as exc:
+            log(f"  Note: Could not copy standalone uninstaller ({exc}).")
+            return None
+
+    src_py = Path(__file__).resolve()
+    dst_py = install_dir / "install_c64u_studio.py"
+    try:
+        if not (dst_py.exists() and dst_py.resolve() == src_py):
+            ensure_directory(dst_py.parent)
+            shutil.copy2(src_py, dst_py)
+    except OSError:
+        dst_py = src_py
+
+    if plat.os_name == "windows":
+        wrapper = install_dir / "C64U-Studio-Uninstall.bat"
+        bat = (
+            "@echo off\r\n"
+            f'set "APP_DIR=%~dp0"\r\n'
+            'if "%APP_DIR:~-1%"=="\\" set "APP_DIR=%APP_DIR:~0,-1%"\r\n'
+            'where pythonw >nul 2>nul && (start "" pythonw "%APP_DIR%\\install_c64u_studio.py" --uninstall --install-dir "%APP_DIR%" %*) || (python "%APP_DIR%\\install_c64u_studio.py" --uninstall --install-dir "%APP_DIR%" %*)\r\n'
+        ).encode("utf-8")
+        safe_write_bytes(wrapper, bat)
+        log(f"  Installed uninstaller launcher:    {wrapper}")
+        return wrapper
+
+    wrapper = install_dir / "C64U-Studio-Uninstall"
+    sh_bytes = (
+        "#!/usr/bin/env bash\n"
+        'DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\n'
+        'exec python3 "$DIR/install_c64u_studio.py" --uninstall --install-dir "$DIR" "$@"\n'
+    ).encode("utf-8")
+    safe_write_bytes(wrapper, sh_bytes, mode=0o755)
+    log(f"  Installed uninstaller launcher:    {wrapper}")
+    return wrapper
+
+
+def _refresh_linux_desktop_db(apps_dir: Path) -> None:
+    if shutil.which("update-desktop-database"):
+        try:
+            subprocess.run(
+                ["update-desktop-database", str(apps_dir)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+        except OSError:
+            pass
+
+
 def create_os_shortcuts(
     install_dir: Path,
     plat: PlatformInfo,
     *,
     create_menu: bool = True,
     create_desktop: bool = True,
+    uninstaller_path: Optional[Path] = None,
     dry_run: bool = False,
     ctx: Optional[InstallContext] = None,
-) -> None:
+) -> List[Path]:
     """Create native desktop menu entries, optional Desktop shortcut, and CLI launchers."""
     log = ctx.log if ctx is not None else print
     log("\n[4/4] Creating native OS launchers & shortcuts...")
+    created: List[Path] = []
     if dry_run:
         log("  (dry-run: skipped shortcut creation)")
-        return
+        return created
     if ctx is not None:
         ctx.progress(None, "Step 4/4: Creating OS launchers & shortcuts...")
 
@@ -1245,24 +1700,59 @@ def create_os_shortcuts(
         icon_path = install_dir / "icons" / "app_icon_master.png"
         if not icon_path.is_file():
             icon_path = install_dir / "src" / "c64u_studio" / "assets" / "app_icon_master.png"
+        setup_icon = install_dir / "icons" / "setup_icon.png"
+        if not setup_icon.is_file():
+            setup_icon = icon_path
 
-        desktop_bytes = (
-            "[Desktop Entry]\n"
-            "Type=Application\n"
-            "Name=C64U Studio\n"
-            "Comment=Commodore 64 Ultimate Multi-Language IDE, Sprite Studio & AI Bridge\n"
-            f'Exec="{exec_target}"\n'
-            f"Icon={icon_path}\n"
-            "Terminal=false\n"
-            "Categories=Development;IDE;\n"
-            "StartupWMClass=C64U-Studio\n"
-        ).encode("utf-8")
+        uninst_target = uninstaller_path or (install_dir / "C64U-Studio-Uninstall")
+        desktop_lines = [
+            "[Desktop Entry]",
+            "Type=Application",
+            "Name=C64U Studio",
+            "Comment=Commodore 64 Ultimate Multi-Language IDE, Sprite Studio & AI Bridge",
+            f'Exec="{exec_target}"',
+            f"Icon={icon_path}",
+            "Terminal=false",
+            "Categories=Development;IDE;",
+            "StartupWMClass=C64U-Studio",
+        ]
+        if uninst_target.exists():
+            desktop_lines.extend(
+                [
+                    "Actions=Uninstall;",
+                    "",
+                    "[Desktop Action Uninstall]",
+                    "Name=Uninstall C64U Studio",
+                    f'Exec="{uninst_target}" --uninstall --install-dir "{install_dir}"',
+                ]
+            )
+        desktop_bytes = ("\n".join(desktop_lines) + "\n").encode("utf-8")
+
         if create_menu:
             apps_dir = Path.home() / ".local" / "share" / "applications"
             ensure_directory(apps_dir, ctx)
             desktop = apps_dir / "c64u-studio.desktop"
             if safe_write_bytes(desktop, desktop_bytes, mode=0o755, ctx=ctx):
                 log(f"  Created application menu shortcut: {desktop}")
+            created.append(desktop)
+
+            if uninst_target.exists():
+                uninst_desktop = apps_dir / "c64u-studio-uninstall.desktop"
+                uninst_bytes = (
+                    "[Desktop Entry]\n"
+                    "Type=Application\n"
+                    "Name=Uninstall C64U Studio\n"
+                    "Comment=Remove C64U Studio and its launchers\n"
+                    f'Exec="{uninst_target}" --uninstall --install-dir "{install_dir}"\n'
+                    f"Icon={setup_icon}\n"
+                    "Terminal=false\n"
+                    "Categories=Development;Settings;\n"
+                ).encode("utf-8")
+                if safe_write_bytes(uninst_desktop, uninst_bytes, mode=0o755, ctx=ctx):
+                    log(f"  Created uninstall menu entry:      {uninst_desktop}")
+                created.append(uninst_desktop)
+
+            _refresh_linux_desktop_db(apps_dir)
 
         if create_desktop:
             desk_dir = _user_desktop_dir(plat)
@@ -1279,6 +1769,7 @@ def create_os_shortcuts(
                                 check=False,
                             )
                         log(f"  Created Desktop shortcut:          {desk_file}")
+                    created.append(desk_file)
                 except InstallCancelled:
                     raise
                 except OSError as exc:
@@ -1287,36 +1778,51 @@ def create_os_shortcuts(
         if create_menu:
             local_bin = Path.home() / ".local" / "bin"
             ensure_directory(local_bin, ctx)
-            link = local_bin / "c64u-studio"
-            try:
-                should_link = True
-                if link.exists() or link.is_symlink():
-                    if ctx is not None:
-                        should_link = ctx.decide_overwrite(
-                            link, is_dir=link.is_dir() and not link.is_symlink(), reason="existing CLI launcher"
-                        )
+            for link_name, target_exe, label in (
+                ("c64u-studio", exec_target, "terminal launcher"),
+                ("c64u-studio-uninstall", uninst_target, "uninstall terminal launcher"),
+            ):
+                if not target_exe.exists() and link_name != "c64u-studio":
+                    continue
+                link = local_bin / link_name
+                try:
+                    should_link = True
+                    if link.exists() or link.is_symlink():
+                        if ctx is not None:
+                            should_link = ctx.decide_overwrite(
+                                link, is_dir=link.is_dir() and not link.is_symlink(), reason=f"existing {label}"
+                            )
+                        if should_link:
+                            _force_remove_path(link)
                     if should_link:
-                        _force_remove_path(link)
-                if should_link:
-                    link.symlink_to(exec_target)
-                    log(f"  Created terminal launcher:         {link}")
-            except InstallCancelled:
-                raise
-            except OSError as exc:
-                log(f"  Note: Could not create terminal symlink ({exc}).")
-        return
+                        link.symlink_to(target_exe)
+                        log(f"  Created {label:25s}  {link}")
+                    created.append(link)
+                except InstallCancelled:
+                    raise
+                except OSError as exc:
+                    log(f"  Note: Could not create {label} ({exc}).")
+        return created
 
     if plat.os_name == "macos":
         exec_target = install_dir / "C64U-Studio.app"
         if not exec_target.exists():
             exec_target = install_dir / "c64u-studio.sh"
         cmd_bytes = f'#!/usr/bin/env bash\nexec "{exec_target}" "$@"\n'.encode("utf-8")
+        uninst_target = uninstaller_path or (install_dir / "C64U-Studio-Uninstall")
         if create_menu:
             local_bin = Path.home() / ".local" / "bin"
             ensure_directory(local_bin, ctx)
             cmd_launcher = Path.home() / "Applications" / "C64U-Studio.command"
             if safe_write_bytes(cmd_launcher, cmd_bytes, mode=0o755, ctx=ctx):
                 log(f"  Created macOS launcher: {cmd_launcher}")
+            created.append(cmd_launcher)
+            if uninst_target.exists():
+                uninst_cmd = Path.home() / "Applications" / "Uninstall C64U-Studio.command"
+                uninst_bytes = f'#!/usr/bin/env bash\nexec "{uninst_target}" --uninstall --install-dir "{install_dir}" "$@"\n'.encode("utf-8")
+                if safe_write_bytes(uninst_cmd, uninst_bytes, mode=0o755, ctx=ctx):
+                    log(f"  Created macOS uninstaller: {uninst_cmd}")
+                created.append(uninst_cmd)
         if create_desktop:
             desk_dir = _user_desktop_dir(plat)
             if desk_dir is not None:
@@ -1325,11 +1831,12 @@ def create_os_shortcuts(
                     desk_file = desk_dir / "C64U-Studio.command"
                     if safe_write_bytes(desk_file, cmd_bytes, mode=0o755, ctx=ctx):
                         log(f"  Created Desktop shortcut: {desk_file}")
+                    created.append(desk_file)
                 except InstallCancelled:
                     raise
                 except OSError as exc:
                     log(f"  Note: Could not create Desktop shortcut ({exc}).")
-        return
+        return created
 
     if plat.os_name == "windows":
         target = install_dir / "C64U-Studio.exe"
@@ -1347,9 +1854,31 @@ def create_os_shortcuts(
             ),
             install_dir / "icons" / "C64U Studio.ico",
         )
+        setup_ico = next(
+            (
+                p
+                for p in (
+                    install_dir / "icons" / "C64U_Studio_Setup.ico",
+                    install_dir / "src" / "c64u_studio" / "assets" / "setup_icon.ico",
+                    ico,
+                )
+                if p.is_file()
+            ),
+            ico,
+        )
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
-        def _write_win_lnk(lnk_path: Path, label: str) -> None:
+        def _ps_quote(val: str) -> str:
+            return val.replace("'", "''")
+
+        def _write_win_lnk(
+            lnk_path: Path,
+            label: str,
+            *,
+            lnk_target: Path = target,
+            lnk_args: str = "",
+            lnk_ico: Path = ico,
+        ) -> None:
             should_write = True
             if lnk_path.exists() and ctx is not None:
                 should_write = ctx.decide_overwrite(lnk_path, is_dir=False, reason=f"existing {label}")
@@ -1358,26 +1887,43 @@ def create_os_shortcuts(
             ensure_directory(lnk_path.parent, ctx)
             ps = (
                 f"$ws = New-Object -ComObject WScript.Shell; "
-                f"$s = $ws.CreateShortcut('{lnk_path}'); "
-                f"$s.TargetPath = '{target}'; "
-                f"$s.WorkingDirectory = '{install_dir}'; "
-                + (f"$s.IconLocation = '{ico}'; " if ico.is_file() else "")
+                f"$s = $ws.CreateShortcut('{_ps_quote(str(lnk_path))}'); "
+                f"$s.TargetPath = '{_ps_quote(str(lnk_target))}'; "
+                f"$s.WorkingDirectory = '{_ps_quote(str(install_dir))}'; "
+                + (f"$s.Arguments = '{_ps_quote(lnk_args)}'; " if lnk_args else "")
+                + (f"$s.IconLocation = '{_ps_quote(str(lnk_ico))}'; " if lnk_ico.is_file() else "")
                 + "$s.Save()"
             )
             subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=False, creationflags=creationflags)
             log(f"  Created {label}: {lnk_path}")
+            created.append(lnk_path)
 
         if create_menu:
-            start_menu = (
+            start_programs = (
                 Path(os.environ.get("APPDATA") or Path.home())
                 / "Microsoft"
                 / "Windows"
                 / "Start Menu"
                 / "Programs"
-                / "C64U Studio.lnk"
             )
+            start_folder = start_programs / "C64U Studio"
+            legacy_lnk = start_programs / "C64U Studio.lnk"
+            if legacy_lnk.is_file():
+                try:
+                    legacy_lnk.unlink()
+                except OSError:
+                    pass
             try:
-                _write_win_lnk(start_menu, "Windows Start Menu shortcut")
+                _write_win_lnk(start_folder / "C64U Studio.lnk", "Windows Start Menu shortcut")
+                uninst_target = uninstaller_path or (install_dir / "C64U-Studio-Uninstall.exe")
+                if uninst_target.is_file():
+                    _write_win_lnk(
+                        start_folder / "Uninstall C64U Studio.lnk",
+                        "Start Menu Uninstall shortcut",
+                        lnk_target=uninst_target,
+                        lnk_args=f'--uninstall --install-dir "{install_dir}"',
+                        lnk_ico=setup_ico,
+                    )
             except InstallCancelled:
                 raise
             except Exception as exc:
@@ -1392,6 +1938,302 @@ def create_os_shortcuts(
                     raise
                 except Exception as exc:
                     log(f"  Note: Could not create Desktop shortcut ({exc}).")
+    return created
+
+
+def register_installation(
+    install_dir: Path,
+    plat: PlatformInfo,
+    *,
+    uninstaller_path: Optional[Path] = None,
+    shortcuts: Sequence[Path] = (),
+    dry_run: bool = False,
+    ctx: Optional[InstallContext] = None,
+) -> Optional[Path]:
+    """Register C64U Studio with the OS (Windows Registry / Linux & macOS manifests) for clean updates & uninstall."""
+    log = ctx.log if ctx is not None else print
+    if dry_run:
+        log("  (dry-run: skipped OS installation registration)")
+        return None
+
+    version = _read_installed_version(install_dir, fallback=INSTALLER_VERSION)
+    fonts: List[str] = []
+    if plat.os_name == "linux":
+        fdir = Path.home() / ".local" / "share" / "fonts" / "c64u-studio"
+        if fdir.exists():
+            fonts.append(str(fdir))
+    elif plat.os_name == "macos":
+        ffile = Path.home() / "Library" / "Fonts" / "PetMe64.ttf"
+        if ffile.exists():
+            fonts.append(str(ffile))
+
+    reg_key = ""
+    if plat.os_name == "windows":
+        ico = next(
+            (
+                p
+                for p in (
+                    install_dir / "icons" / "C64U Studio.ico",
+                    install_dir / "icons" / "c64_studio.ico",
+                    install_dir / "src" / "c64u_studio" / "assets" / "app_icon.ico",
+                )
+                if p.is_file()
+            ),
+            None,
+        )
+        if _write_windows_uninstall_registry(install_dir, version, uninstaller_path, ico):
+            reg_key = f"HKCU\\{WINDOWS_UNINSTALL_REG_SUBKEY}"
+            log(f"  Registered Windows Installed Apps entry: {reg_key}")
+
+    manifest_data: Dict[str, Any] = {
+        "app_name": APP_DISPLAY_NAME,
+        "version": version,
+        "install_dir": str(install_dir),
+        "installed_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "os_name": plat.os_name,
+        "arch": plat.arch,
+        "uninstaller_path": str(uninstaller_path) if uninstaller_path is not None else "",
+        "shortcuts": [str(p) for p in shortcuts],
+        "fonts": fonts,
+        "registry_key": reg_key,
+    }
+    payload = (json.dumps(manifest_data, indent=2) + "\n").encode("utf-8")
+
+    try:
+        safe_write_bytes(install_dir / INSTALL_MANIFEST_FILENAME, payload)
+    except OSError as exc:
+        log(f"  Note: Could not write local install receipt ({exc}).")
+
+    user_mf = user_install_manifest_path(plat)
+    try:
+        safe_write_bytes(user_mf, payload)
+        log(f"  Registered installation manifest:  {user_mf}")
+        return user_mf
+    except OSError as exc:
+        log(f"  Note: Could not write user installation manifest ({exc}).")
+        return None
+
+
+def _schedule_windows_self_cleanup(install_dir: Path, self_exe: Path) -> None:
+    """Spawn a hidden detached cmd process to finish removing the locked uninstaller exe & folder after exit."""
+    if os.name != "nt":
+        return
+    try:
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+        cmd_str = f'ping 127.0.0.1 -n 3 >NUL & del /f /q "{self_exe}" >NUL 2>NUL & rmdir /s /q "{install_dir}" >NUL 2>NUL'
+        subprocess.Popen(
+            ["cmd.exe", "/c", cmd_str],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            creationflags=creationflags,
+            close_fds=True,
+        )
+    except OSError:
+        pass
+
+
+def uninstall_c64u_studio(
+    install_dir: Path,
+    plat: PlatformInfo,
+    *,
+    info: Optional[InstalledAppInfo] = None,
+    purge_settings: bool = False,
+    dry_run: bool = False,
+    ctx: Optional[InstallContext] = None,
+) -> bool:
+    """Completely uninstall C64U Studio, its shortcuts, fonts, and Windows/Linux/macOS registrations."""
+    log = ctx.log if ctx is not None else print
+    target_dir = install_dir.expanduser().resolve()
+    if info is None:
+        info = detect_installation_at_dir(target_dir, plat) or detect_existing_installation(plat, preferred_dir=target_dir)
+
+    log("========================================================================")
+    log("  C64U STUDIO — UNINSTALLER")
+    log(f"  Target Folder: {target_dir}")
+    log("========================================================================")
+
+    if target_dir.exists():
+        if not _is_safe_uninstall_dir(target_dir):
+            raise RuntimeError(f"Refusing to delete protected system or user root directory: {target_dir}")
+        manifest_matches = bool(info is not None and info.install_dir.expanduser().resolve() == target_dir)
+        if not is_c64u_install_dir(target_dir) and not manifest_matches:
+            raise RuntimeError(
+                f"The selected folder does not appear to contain a C64U Studio installation:\n{target_dir}"
+            )
+
+    if dry_run:
+        log("  (dry-run: would remove shortcuts, OS registrations, fonts, and install directory)")
+        return True
+
+    if ctx is not None:
+        ctx.progress(0.15, "Step 1/4: Removing OS shortcuts and launchers...")
+
+    shortcut_candidates: List[Path] = []
+    if info is not None:
+        shortcut_candidates.extend(Path(s).expanduser() for s in info.shortcuts if s)
+
+    if plat.os_name == "linux":
+        apps_dir = Path.home() / ".local" / "share" / "applications"
+        desk_dir = _user_desktop_dir(plat)
+        shortcut_candidates.extend(
+            [
+                apps_dir / "c64u-studio.desktop",
+                apps_dir / "c64u-studio-uninstall.desktop",
+                Path.home() / ".local" / "bin" / "c64u-studio",
+                Path.home() / ".local" / "bin" / "c64u-studio-uninstall",
+            ]
+        )
+        if desk_dir is not None:
+            shortcut_candidates.append(desk_dir / "C64U-Studio.desktop")
+    elif plat.os_name == "windows":
+        start_programs = (
+            Path(os.environ.get("APPDATA") or Path.home())
+            / "Microsoft"
+            / "Windows"
+            / "Start Menu"
+            / "Programs"
+        )
+        desk_dir = _user_desktop_dir(plat)
+        shortcut_candidates.extend(
+            [
+                start_programs / "C64U Studio.lnk",
+                start_programs / "C64U Studio" / "C64U Studio.lnk",
+                start_programs / "C64U Studio" / "Uninstall C64U Studio.lnk",
+                start_programs / "C64U Studio",
+            ]
+        )
+        if desk_dir is not None:
+            shortcut_candidates.append(desk_dir / "C64U Studio.lnk")
+    elif plat.os_name == "macos":
+        desk_dir = _user_desktop_dir(plat)
+        shortcut_candidates.extend(
+            [
+                Path.home() / "Applications" / "C64U-Studio.command",
+                Path.home() / "Applications" / "Uninstall C64U-Studio.command",
+            ]
+        )
+        if desk_dir is not None:
+            shortcut_candidates.append(desk_dir / "C64U-Studio.command")
+
+    seen: set[str] = set()
+    for sc in shortcut_candidates:
+        key = str(sc)
+        if key in seen:
+            continue
+        seen.add(key)
+        if sc.exists() or sc.is_symlink():
+            try:
+                _force_remove_path(sc)
+                log(f"  Removed shortcut/launcher: {sc}")
+            except OSError as exc:
+                log(f"  Warning: Could not remove {sc} ({exc}).")
+
+    if plat.os_name == "linux":
+        _refresh_linux_desktop_db(Path.home() / ".local" / "share" / "applications")
+
+    if ctx is not None:
+        ctx.progress(0.40, "Step 2/4: Removing registered fonts...")
+
+    font_candidates: List[Path] = []
+    if info is not None:
+        font_candidates.extend(Path(f).expanduser() for f in info.fonts if f)
+    if plat.os_name == "linux":
+        font_candidates.append(Path.home() / ".local" / "share" / "fonts" / "c64u-studio")
+    elif plat.os_name == "macos":
+        font_candidates.append(Path.home() / "Library" / "Fonts" / "PetMe64.ttf")
+
+    removed_font = False
+    for fpath in font_candidates:
+        if fpath.exists() or fpath.is_symlink():
+            try:
+                _force_remove_path(fpath)
+                log(f"  Removed font asset:        {fpath}")
+                removed_font = True
+            except OSError as exc:
+                log(f"  Warning: Could not remove font {fpath} ({exc}).")
+    if removed_font and plat.os_name == "linux" and shutil.which("fc-cache"):
+        subprocess.run(["fc-cache", "-f"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+    if ctx is not None:
+        ctx.progress(0.65, "Step 3/4: Removing OS registrations & manifest...")
+
+    if plat.os_name == "windows":
+        if _delete_windows_uninstall_registry():
+            log(f"  Removed Windows Registry entry: HKCU\\{WINDOWS_UNINSTALL_REG_SUBKEY}")
+
+    user_mf = user_install_manifest_path(plat)
+    if user_mf.exists():
+        try:
+            user_mf.unlink()
+            log(f"  Removed install manifest:  {user_mf}")
+        except OSError as exc:
+            log(f"  Warning: Could not remove manifest {user_mf} ({exc}).")
+
+    if purge_settings:
+        settings_file = user_studio_settings_path()
+        if settings_file.is_file():
+            try:
+                settings_file.unlink()
+                log(f"  Removed user settings:     {settings_file}")
+            except OSError as exc:
+                log(f"  Warning: Could not remove settings {settings_file} ({exc}).")
+
+    try:
+        if user_mf.parent.is_dir() and not _dir_has_entries(user_mf.parent):
+            user_mf.parent.rmdir()
+    except OSError:
+        pass
+
+    if ctx is not None:
+        ctx.progress(0.85, "Step 4/4: Removing C64U Studio application files...")
+
+    if target_dir.exists():
+        self_exe: Optional[Path] = None
+        running_inside_target = False
+        if getattr(sys, "frozen", False):
+            try:
+                self_exe = Path(sys.executable).resolve()
+                running_inside_target = target_dir in self_exe.parents
+            except OSError:
+                running_inside_target = False
+
+        if running_inside_target and os.name == "nt" and self_exe is not None:
+            for child in list(target_dir.iterdir()):
+                try:
+                    if child.resolve() == self_exe:
+                        continue
+                except OSError:
+                    pass
+                try:
+                    _force_remove_path(child)
+                except OSError as exc:
+                    log(f"  Note: Deferred cleanup for {child.name} ({exc})")
+            _schedule_windows_self_cleanup(target_dir, self_exe)
+            log(f"  Scheduled final removal of {target_dir} upon exit.")
+        else:
+            shutil.rmtree(target_dir, onerror=_rmtree_onerror)
+            if target_dir.exists():
+                log(f"  Warning: Some locked files in {target_dir} could not be deleted immediately.")
+            else:
+                log(f"  Removed application folder: {target_dir}")
+    else:
+        log(f"  Application folder already absent: {target_dir} (cleaned up OS registrations).")
+
+    if ctx is not None:
+        ctx.progress(1.0, "C64U Studio has been uninstalled.")
+    log("\n========================================================================")
+    log("  C64U Studio uninstall complete!")
+    log("========================================================================")
+    return True
+
+
+def _invoked_as_uninstaller() -> bool:
+    """Return True if the installer executable/script was invoked under an 'uninstall' filename."""
+    names = [Path(sys.argv[0]).name.lower()] if sys.argv else []
+    if getattr(sys, "frozen", False):
+        names.append(Path(sys.executable).name.lower())
+    return any("uninstall" in n for n in names)
 
 
 def find_launch_executable(install_dir: Path, plat: PlatformInfo) -> Optional[Path]:
@@ -1436,8 +2278,25 @@ def can_launch_gui() -> bool:
         return False
 
 
+def _cli_prompt_existing_app_action(info: InstalledAppInfo) -> str:
+    ver_str = f" v{info.version}" if info.version else ""
+    print(f"\n  Existing installation detected: C64U Studio{ver_str}")
+    print(f"  Location: {info.install_dir}")
+    while True:
+        try:
+            ans = input("  Choose action: [U]pdate / Overwrite, [R]emove (Uninstall), or [C]ancel [U]: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            return "cancel"
+        if ans in ("", "u", "update", "o", "overwrite"):
+            return "update"
+        if ans in ("r", "remove", "uninstall", "d", "delete"):
+            return "uninstall"
+        if ans in ("c", "cancel", "q", "quit"):
+            return "cancel"
+
+
 class InstallerGUI:
-    """Zero-dependency native Tkinter graphical installer for Windows, Linux, and macOS."""
+    """Zero-dependency native Tkinter graphical installer & uninstaller for Windows, Linux, and macOS."""
 
     BG = "#0F172A"
     CARD = "#1E293B"
@@ -1446,6 +2305,8 @@ class InstallerGUI:
     MUTED = "#94A3B8"
     ACCENT = "#2563EB"
     ACCENT_HOVER = "#1D4ED8"
+    DANGER = "#DC2626"
+    DANGER_HOVER = "#B91C1C"
     SUCCESS = "#10B981"
     WARN = "#F59E0B"
     ERROR = "#EF4444"
@@ -1463,6 +2324,9 @@ class InstallerGUI:
         from_source: bool = False,
         modernttk_source: Optional[str] = None,
         overwrite_mode: str = "ask",
+        existing_install: Optional[InstalledAppInfo] = None,
+        uninstall_mode: bool = False,
+        purge_settings: bool = False,
     ) -> None:
         import tkinter as tk
         from tkinter import filedialog, messagebox, ttk
@@ -1478,11 +2342,19 @@ class InstallerGUI:
         self._install_succeeded = False
         self._active_ctx: Optional[InstallContext] = None
         self._launched_target: Optional[Path] = None
+        self._detected_install: Optional[InstalledAppInfo] = existing_install or detect_installation_at_dir(
+            initial_dir, plat
+        )
+        self._uninstall_mode_forced = bool(uninstall_mode)
 
         self.root = tk.Tk()
-        self.root.title("C64U Studio Installer")
-        self.root.geometry("760x660")
-        self.root.minsize(640, 560)
+        self.root.title(
+            f"C64U Studio Uninstaller v{INSTALLER_VERSION}"
+            if uninstall_mode
+            else f"C64U Studio Installer v{INSTALLER_VERSION}"
+        )
+        self.root.geometry("780x700")
+        self.root.minsize(660, 580)
         self.root.configure(bg=self.BG)
         self._apply_window_icon()
 
@@ -1494,17 +2366,24 @@ class InstallerGUI:
         self.var_shortcuts = tk.BooleanVar(value=not skip_shortcuts)
         self.var_desktop_shortcut = tk.BooleanVar(value=create_desktop_shortcut)
         self.var_from_source = tk.BooleanVar(value=from_source)
-        self.var_status = tk.StringVar(value="Ready to install C64U Studio.")
+        self.var_purge_settings = tk.BooleanVar(value=purge_settings)
+        initial_action = "uninstall" if uninstall_mode else ("update" if self._detected_install is not None else "install")
+        self.var_action = tk.StringVar(value=initial_action)
+        self.var_existing_summary = tk.StringVar(value="")
+        self.var_status = tk.StringVar(
+            value="Ready to uninstall C64U Studio." if uninstall_mode else "Ready to install C64U Studio."
+        )
         self.var_dir_hint = tk.StringVar(value="")
 
         self._build_ui()
         self.var_dir.trace_add("write", lambda *_: self._refresh_dir_hint())
         self._refresh_dir_hint()
+        self._sync_action_ui()
         self.root.update_idletasks()
-        req_w = max(760, self.root.winfo_reqwidth() + 24)
-        req_h = max(620, self.root.winfo_reqheight() + 24)
+        req_w = max(780, self.root.winfo_reqwidth() + 24)
+        req_h = max(660, self.root.winfo_reqheight() + 24)
         max_w = max(680, self.root.winfo_screenwidth() - 80)
-        max_h = max(560, self.root.winfo_screenheight() - 100)
+        max_h = max(580, self.root.winfo_screenheight() - 100)
         self.root.geometry(f"{min(req_w, max_w)}x{min(req_h, max_h)}")
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
@@ -1559,43 +2438,45 @@ class InstallerGUI:
     def _build_ui(self) -> None:
         tk = self.tk
         ttk = self.ttk
+        ui_font = "Segoe UI" if os.name == "nt" else "DejaVu Sans"
 
         # Header
         header = tk.Frame(self.root, bg=self.CARD, highlightbackground=self.BORDER, highlightthickness=1)
-        header.pack(fill="x", padx=16, pady=(16, 10))
+        header.pack(fill="x", padx=16, pady=(14, 8))
         hdr_inner = tk.Frame(header, bg=self.CARD)
-        hdr_inner.pack(fill="x", padx=18, pady=12)
+        hdr_inner.pack(fill="x", padx=18, pady=10)
         if self._header_icon_photo is not None:
             tk.Label(hdr_inner, image=self._header_icon_photo, bg=self.CARD).pack(side="left", padx=(0, 14))
         hdr_text = tk.Frame(hdr_inner, bg=self.CARD)
         hdr_text.pack(side="left", fill="x", expand=True)
-        tk.Label(
+        self.lbl_header_title = tk.Label(
             hdr_text,
-            text="C64U STUDIO INSTALLER",
+            text=f"C64U STUDIO INSTALLER  v{INSTALLER_VERSION}",
             bg=self.CARD,
             fg=self.FG,
-            font=("Segoe UI", 16, "bold") if os.name == "nt" else ("DejaVu Sans", 15, "bold"),
-        ).pack(anchor="w")
+            font=(ui_font, 15, "bold"),
+        )
+        self.lbl_header_title.pack(anchor="w")
         plat_desc = f"Platform: {self.plat.os_name.title()} ({self.plat.distro_id or self.plat.arch}, {self.plat.arch})  •  Package Manager: {self.plat.pkg_manager or 'manual'}"
         tk.Label(
             hdr_text,
             text=plat_desc,
             bg=self.CARD,
             fg="#38BDF8",
-            font=("Segoe UI", 9) if os.name == "nt" else ("DejaVu Sans", 9),
-        ).pack(anchor="w", pady=(3, 0))
+            font=(ui_font, 9),
+        ).pack(anchor="w", pady=(2, 0))
 
         # Install Directory Card
         dir_card = tk.Frame(self.root, bg=self.CARD, highlightbackground=self.BORDER, highlightthickness=1)
-        dir_card.pack(fill="x", padx=16, pady=(0, 10))
+        dir_card.pack(fill="x", padx=16, pady=(0, 8))
         dir_inner = tk.Frame(dir_card, bg=self.CARD)
-        dir_inner.pack(fill="x", padx=16, pady=12)
+        dir_inner.pack(fill="x", padx=16, pady=10)
         tk.Label(
             dir_inner,
             text="Installation Folder",
             bg=self.CARD,
             fg=self.FG,
-            font=("Segoe UI", 10, "bold") if os.name == "nt" else ("DejaVu Sans", 10, "bold"),
+            font=(ui_font, 10, "bold"),
         ).pack(anchor="w")
 
         row = tk.Frame(dir_inner, bg=self.CARD)
@@ -1633,28 +2514,75 @@ class InstallerGUI:
             textvariable=self.var_dir_hint,
             bg=self.CARD,
             fg=self.MUTED,
-            font=("Segoe UI", 9) if os.name == "nt" else ("DejaVu Sans", 9),
+            font=(ui_font, 9),
         )
         self.lbl_dir_hint.pack(anchor="w")
 
-        # Options Card
-        opt_card = tk.Frame(self.root, bg=self.CARD, highlightbackground=self.BORDER, highlightthickness=1)
-        opt_card.pack(fill="x", padx=16, pady=(0, 10))
-        opt_inner = tk.Frame(opt_card, bg=self.CARD)
-        opt_inner.pack(fill="x", padx=16, pady=10)
+        # Existing Installation Choice Card (Update/Overwrite vs Uninstall)
+        self.existing_card = tk.Frame(self.root, bg="#172554", highlightbackground="#3B82F6", highlightthickness=1)
+        ex_inner = tk.Frame(self.existing_card, bg="#172554")
+        ex_inner.pack(fill="x", padx=16, pady=8)
         tk.Label(
+            ex_inner,
+            textvariable=self.var_existing_summary,
+            bg="#172554",
+            fg="#DBEAFE",
+            font=(ui_font, 9, "bold"),
+            anchor="w",
+        ).pack(fill="x")
+        mode_row = tk.Frame(ex_inner, bg="#172554")
+        mode_row.pack(fill="x", pady=(4, 0))
+        self.rb_update = tk.Radiobutton(
+            mode_row,
+            text="Overwrite / Update existing installation",
+            variable=self.var_action,
+            value="update",
+            command=self._sync_action_ui,
+            bg="#172554",
+            fg=self.FG,
+            activebackground="#172554",
+            activeforeground=self.FG,
+            selectcolor=self.LOG_BG,
+            font=(ui_font, 9, "bold"),
+            cursor="hand2",
+        )
+        self.rb_update.pack(side="left", padx=(0, 18))
+        self.rb_uninstall = tk.Radiobutton(
+            mode_row,
+            text="Uninstall C64U Studio",
+            variable=self.var_action,
+            value="uninstall",
+            command=self._sync_action_ui,
+            bg="#172554",
+            fg="#FCA5A5",
+            activebackground="#172554",
+            activeforeground="#FCA5A5",
+            selectcolor=self.LOG_BG,
+            font=(ui_font, 9, "bold"),
+            cursor="hand2",
+        )
+        self.rb_uninstall.pack(side="left")
+        self._mode_radios: List[Any] = [self.rb_update, self.rb_uninstall]
+
+        # Options Card
+        self.opt_card = tk.Frame(self.root, bg=self.CARD, highlightbackground=self.BORDER, highlightthickness=1)
+        self.opt_card.pack(fill="x", padx=16, pady=(0, 8))
+        opt_inner = tk.Frame(self.opt_card, bg=self.CARD)
+        opt_inner.pack(fill="x", padx=16, pady=8)
+        self.lbl_options_title = tk.Label(
             opt_inner,
             text="Installation Options",
             bg=self.CARD,
             fg=self.FG,
-            font=("Segoe UI", 10, "bold") if os.name == "nt" else ("DejaVu Sans", 10, "bold"),
-        ).pack(anchor="w", pady=(0, 4))
+            font=(ui_font, 10, "bold"),
+        )
+        self.lbl_options_title.pack(anchor="w", pady=(0, 4))
 
         self._option_checks: List[Any] = []
         for var, label in (
             (self.var_prereqs, "Install/verify system prerequisites (Python/Tk, Git, Java, Clipboard, Fonts, C++ tools)"),
             (self.var_toolchains, "Install C64 toolchains (KickAssembler, native Oscar64) & PetMe64 font"),
-            (self.var_shortcuts, "Create application menu / Start Menu shortcut & CLI launcher"),
+            (self.var_shortcuts, "Create application menu / Start Menu shortcut, uninstaller & CLI launcher"),
             (self.var_desktop_shortcut, "Create shortcut on Desktop"),
             (self.var_from_source, "Force source install from GitHub archive (instead of prebuilt binary)"),
         ):
@@ -1672,15 +2600,27 @@ class InstallerGUI:
             cb.pack(fill="x", pady=1)
             self._option_checks.append(cb)
 
-        # Footer buttons — packed FIRST with side="bottom" so Install / Close are
+        self.cb_purge_settings = tk.Checkbutton(
+            opt_inner,
+            text="Also remove C64U Studio user settings (~/.config/c64u-studio/studio_settings.json)",
+            variable=self.var_purge_settings,
+            bg=self.CARD,
+            fg="#FCA5A5",
+            activebackground=self.CARD,
+            activeforeground="#FCA5A5",
+            selectcolor=self.LOG_BG,
+            anchor="w",
+        )
+
+        # Footer buttons — packed FIRST with side="bottom" so Install / Uninstall / Close are
         # guaranteed visible at every DPI, font size, and window height on Linux/macOS/Windows.
         footer = tk.Frame(self.root, bg=self.BG)
-        footer.pack(side="bottom", fill="x", padx=16, pady=(6, 16))
+        footer.pack(side="bottom", fill="x", padx=16, pady=(6, 14))
 
         self.btn_install = tk.Button(
             footer,
             text="Install C64U Studio",
-            command=self._start_install,
+            command=self._start_primary_action,
             bg=self.ACCENT,
             fg="#FFFFFF",
             activebackground=self.ACCENT_HOVER,
@@ -1688,12 +2628,31 @@ class InstallerGUI:
             relief="flat",
             bd=0,
             highlightthickness=0,
-            padx=20,
+            padx=18,
             pady=9,
-            font=("Segoe UI", 10, "bold") if os.name == "nt" else ("DejaVu Sans", 10, "bold"),
+            font=(ui_font, 10, "bold"),
             cursor="hand2",
         )
         self.btn_install.pack(side="left")
+
+        self.btn_uninstall = tk.Button(
+            footer,
+            text="Uninstall",
+            command=self._start_uninstall,
+            bg=self.DANGER,
+            fg="#FFFFFF",
+            activebackground=self.DANGER_HOVER,
+            activeforeground="#FFFFFF",
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            padx=14,
+            pady=9,
+            font=(ui_font, 10, "bold"),
+            state="disabled",
+            cursor="hand2",
+        )
+        self.btn_uninstall.pack(side="left", padx=(8, 0))
 
         self.btn_launch = tk.Button(
             footer,
@@ -1706,13 +2665,13 @@ class InstallerGUI:
             relief="flat",
             bd=0,
             highlightthickness=0,
-            padx=16,
+            padx=14,
             pady=9,
-            font=("Segoe UI", 10, "bold") if os.name == "nt" else ("DejaVu Sans", 10, "bold"),
+            font=(ui_font, 10, "bold"),
             state="disabled",
             cursor="hand2",
         )
-        self.btn_launch.pack(side="left", padx=(10, 0))
+        self.btn_launch.pack(side="left", padx=(8, 0))
 
         self.btn_close = tk.Button(
             footer,
@@ -1735,7 +2694,7 @@ class InstallerGUI:
         log_card = tk.Frame(self.root, bg=self.CARD, highlightbackground=self.BORDER, highlightthickness=1)
         log_card.pack(side="top", fill="both", expand=True, padx=16, pady=(0, 6))
         log_inner = tk.Frame(log_card, bg=self.CARD)
-        log_inner.pack(fill="both", expand=True, padx=16, pady=12)
+        log_inner.pack(fill="both", expand=True, padx=16, pady=10)
 
         self.lbl_status = tk.Label(
             log_inner,
@@ -1743,7 +2702,7 @@ class InstallerGUI:
             bg=self.CARD,
             fg=self.FG,
             anchor="w",
-            font=("Segoe UI", 9, "bold") if os.name == "nt" else ("DejaVu Sans", 9, "bold"),
+            font=(ui_font, 9, "bold"),
         )
         self.lbl_status.pack(fill="x", pady=(0, 6))
 
@@ -1760,7 +2719,7 @@ class InstallerGUI:
         log_frame.pack(fill="both", expand=True)
         self.txt_log = tk.Text(
             log_frame,
-            height=8,
+            height=7,
             bg=self.LOG_BG,
             fg="#E2E8F0",
             relief="flat",
@@ -1786,19 +2745,106 @@ class InstallerGUI:
         if chosen:
             self.var_dir.set(chosen)
 
+    def _sync_action_ui(self) -> None:
+        """Synchronize headings, option checkboxes, and primary button styling for Install / Update / Uninstall."""
+        action = self.var_action.get()
+        has_existing = self._detected_install is not None
+
+        if has_existing or self._uninstall_mode_forced:
+            if not self.existing_card.winfo_ismapped():
+                self.existing_card.pack(fill="x", padx=16, pady=(0, 8), before=self.opt_card)
+        else:
+            if self.existing_card.winfo_ismapped():
+                self.existing_card.pack_forget()
+            if action in ("update", "uninstall"):
+                action = "install"
+                self.var_action.set("install")
+
+        if action == "uninstall":
+            self.lbl_header_title.configure(text=f"C64U STUDIO UNINSTALLER  v{INSTALLER_VERSION}")
+            self.lbl_options_title.configure(text="Uninstall Options")
+            for cb in self._option_checks:
+                if cb.winfo_ismapped():
+                    cb.pack_forget()
+            if not self.cb_purge_settings.winfo_ismapped():
+                self.cb_purge_settings.pack(fill="x", pady=2)
+            self.btn_install.configure(
+                text="Uninstall C64U Studio",
+                bg=self.DANGER,
+                activebackground=self.DANGER_HOVER,
+            )
+            self.btn_uninstall.configure(state="disabled")
+            if not self._installing:
+                self.var_status.set("Ready to uninstall C64U Studio and remove OS registrations.")
+        else:
+            self.lbl_header_title.configure(text=f"C64U STUDIO INSTALLER  v{INSTALLER_VERSION}")
+            self.lbl_options_title.configure(text="Installation Options")
+            if self.cb_purge_settings.winfo_ismapped():
+                self.cb_purge_settings.pack_forget()
+            for cb in self._option_checks:
+                if not cb.winfo_ismapped():
+                    cb.pack(fill="x", pady=1)
+            if action == "update" and has_existing:
+                self.btn_install.configure(
+                    text="Update / Overwrite C64U Studio",
+                    bg=self.ACCENT,
+                    activebackground=self.ACCENT_HOVER,
+                )
+                if not self._installing:
+                    self.btn_uninstall.configure(state="normal")
+                    self.var_status.set("Existing C64U Studio found — choose Overwrite/Update or Uninstall.")
+            else:
+                self.btn_install.configure(
+                    text="Install C64U Studio",
+                    bg=self.ACCENT,
+                    activebackground=self.ACCENT_HOVER,
+                )
+                if not self._installing:
+                    self.btn_uninstall.configure(state="normal" if has_existing else "disabled")
+                    self.var_status.set("Ready to install C64U Studio.")
+
     def _refresh_dir_hint(self) -> None:
         raw = self.var_dir.get().strip()
         if not raw:
+            self._detected_install = None
             self.var_dir_hint.set("Please choose an installation folder.")
             self.lbl_dir_hint.configure(fg=self.ERROR)
+            self._sync_action_ui()
             return
         try:
             p = Path(raw).expanduser()
         except Exception:
+            self._detected_install = None
             self.var_dir_hint.set("Invalid directory path.")
             self.lbl_dir_hint.configure(fg=self.ERROR)
+            self._sync_action_ui()
             return
-        if p.exists() and not p.is_dir():
+
+        detected = detect_installation_at_dir(p, self.plat)
+        self._detected_install = detected
+        if detected is not None:
+            ver_txt = f" v{detected.version}" if detected.version else ""
+            src_map = {
+                "registry": "Windows Registry",
+                "manifest": "system registration",
+                "desktop": "Linux application entry",
+                "default_dir": "default install folder",
+                "selected_dir": "selected folder",
+            }
+            src_txt = src_map.get(detected.source, "disk")
+            self.var_existing_summary.set(
+                f"Existing installation detected: C64U Studio{ver_txt} (found via {src_txt})"
+            )
+            if self.var_action.get() == "install":
+                self.var_action.set("update")
+            self.var_dir_hint.set(
+                f"Notice: C64U Studio{ver_txt} already exists here — choose Overwrite / Update or Uninstall."
+            )
+            self.lbl_dir_hint.configure(fg="#38BDF8")
+            self._launched_target = find_launch_executable(p, self.plat)
+            if not self._installing and self._launched_target is not None:
+                self.btn_launch.configure(state="normal")
+        elif p.exists() and not p.is_dir():
             self.var_dir_hint.set("Warning: A file already exists at this path (you will be asked before replacing it).")
             self.lbl_dir_hint.configure(fg=self.WARN)
         elif _dir_has_entries(p):
@@ -1810,6 +2856,7 @@ class InstallerGUI:
         else:
             self.var_dir_hint.set("New folder will be created.")
             self.lbl_dir_hint.configure(fg=self.MUTED)
+        self._sync_action_ui()
 
     def _append_log(self, msg: str) -> None:
         def _do() -> None:
@@ -1820,7 +2867,7 @@ class InstallerGUI:
                 tag = ("err",)
             elif "warning" in low or "note:" in low or "cancelled" in low:
                 tag = ("warn",)
-            elif "complete" in low or "installed " in low or "built native" in low:
+            elif "complete" in low or "installed " in low or "built native" in low or "removed " in low or "registered " in low:
                 tag = ("ok",)
             self.txt_log.insert("end", msg + "\n", tag)
             self.txt_log.see("end")
@@ -1972,8 +3019,89 @@ class InstallerGUI:
         self.btn_browse.configure(state=state)
         for cb in self._option_checks:
             cb.configure(state=state)
+        self.cb_purge_settings.configure(state=state)
+        for rb in self._mode_radios:
+            rb.configure(state=state)
         self.btn_install.configure(state=state)
+        if not enabled:
+            self.btn_uninstall.configure(state="disabled")
         self.btn_close.configure(text="Close" if enabled else "Cancel")
+
+    def _start_primary_action(self) -> None:
+        if self.var_action.get() == "uninstall":
+            self._start_uninstall()
+        else:
+            self._start_install()
+
+    def _start_uninstall(self) -> None:
+        if self._installing:
+            return
+        raw_dir = self.var_dir.get().strip()
+        if not raw_dir:
+            self.messagebox.showerror("Invalid Folder", "Please select the C64U Studio folder to uninstall.", parent=self.root)
+            return
+
+        install_dir = Path(raw_dir).expanduser().resolve()
+        purge_settings = bool(self.var_purge_settings.get())
+        info = self._detected_install or detect_installation_at_dir(install_dir, self.plat)
+
+        confirm_msg = (
+            f"Remove C64U Studio from:\n  {install_dir}\n\n"
+            "This will also remove Desktop/Menu shortcuts, CLI launchers, bundled font registrations, "
+            "and OS system registrations."
+        )
+        if purge_settings:
+            confirm_msg += "\n\nUser settings (studio_settings.json) will also be deleted."
+        if not self.messagebox.askyesno("Confirm Uninstall", confirm_msg, parent=self.root):
+            return
+
+        self._installing = True
+        self._install_succeeded = False
+        self._launched_target = None
+        self.btn_launch.configure(state="disabled")
+        self._set_controls_enabled(False)
+
+        ctx = InstallContext(
+            overwrite_mode="overwrite_all",
+            assume_yes=True,
+            gui_mode=True,
+            on_log=self._append_log,
+            on_progress=self._set_progress,
+        )
+        self._active_ctx = ctx
+
+        def _worker() -> None:
+            try:
+                uninstall_c64u_studio(
+                    install_dir,
+                    self.plat,
+                    info=info,
+                    purge_settings=purge_settings,
+                    ctx=ctx,
+                )
+                self._install_succeeded = True
+                self.root.after(0, self._on_uninstall_finished, True, None)
+            except Exception as exc:
+                ctx.log(f"\nERROR: Uninstall failed: {exc}")
+                ctx.progress(0.0, f"Uninstall failed: {exc}")
+                self.root.after(0, self._on_uninstall_finished, False, str(exc))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_uninstall_finished(self, ok: bool, err: Optional[str]) -> None:
+        self._installing = False
+        self._uninstall_mode_forced = False
+        self._set_controls_enabled(True)
+        self.btn_launch.configure(state="disabled")
+        self._refresh_dir_hint()
+        if ok:
+            self.messagebox.showinfo(
+                "Uninstall Complete",
+                "C64U Studio has been uninstalled successfully!",
+                parent=self.root,
+            )
+        elif err:
+            self.messagebox.showerror("Uninstall Error", f"Uninstall failed:\n\n{err}", parent=self.root)
 
     def _start_install(self) -> None:
         if self._installing:
@@ -1984,6 +3112,13 @@ class InstallerGUI:
             return
 
         install_dir = Path(raw_dir).expanduser().resolve()
+        is_update = self.var_action.get() == "update" and self._detected_install is not None
+        eff_overwrite = (
+            "overwrite_all"
+            if (is_update and self.initial_overwrite_mode == "ask")
+            else self.initial_overwrite_mode
+        )
+
         self._installing = True
         self._install_succeeded = False
         self._launched_target = None
@@ -1991,7 +3126,7 @@ class InstallerGUI:
         self._set_controls_enabled(False)
 
         ctx = InstallContext(
-            overwrite_mode=self.initial_overwrite_mode,
+            overwrite_mode=eff_overwrite,
             assume_yes=False,
             gui_mode=True,
             on_log=self._append_log,
@@ -2011,7 +3146,9 @@ class InstallerGUI:
         def _worker() -> None:
             try:
                 ctx.log("========================================================================")
-                ctx.log("  C64U STUDIO — STANDALONE CROSS-PLATFORM INSTALLER")
+                ctx.log(
+                    f"  C64U STUDIO — {'UPDATE / OVERWRITE' if is_update else 'STANDALONE INSTALLER'} v{INSTALLER_VERSION}"
+                )
                 ctx.log(f"  Platform: {self.plat.os_name} ({self.plat.arch})  |  Package Manager: {self.plat.pkg_manager or 'manual'}")
                 ctx.log(f"  Install Folder: {install_dir}")
                 ctx.log("========================================================================")
@@ -2030,14 +3167,26 @@ class InstallerGUI:
                 if run_toolchains:
                     install_toolchains(install_dir, self.plat, ctx=ctx)
 
+                uninst_path = install_uninstaller_copy(install_dir, self.plat, ctx=ctx)
+
+                shortcuts: List[Path] = []
                 if run_shortcuts or run_desktop_shortcut:
-                    create_os_shortcuts(
+                    shortcuts = create_os_shortcuts(
                         install_dir,
                         self.plat,
                         create_menu=run_shortcuts,
                         create_desktop=run_desktop_shortcut,
+                        uninstaller_path=uninst_path,
                         ctx=ctx,
                     )
+
+                register_installation(
+                    install_dir,
+                    self.plat,
+                    uninstaller_path=uninst_path,
+                    shortcuts=shortcuts,
+                    ctx=ctx,
+                )
 
                 self._launched_target = find_launch_executable(install_dir, self.plat)
                 self._install_succeeded = True
@@ -2088,7 +3237,7 @@ class InstallerGUI:
 
     def _on_close(self) -> None:
         if self._installing and self._active_ctx is not None:
-            if self.messagebox.askyesno("Cancel Installation?", "An installation is in progress. Cancel it now?", parent=self.root):
+            if self.messagebox.askyesno("Cancel Operation?", "An operation is in progress. Cancel it now?", parent=self.root):
                 self._active_ctx.cancel_event.set()
             return
         self.root.destroy()
@@ -2101,9 +3250,11 @@ class InstallerGUI:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(
         prog="c64u-studio-installer",
-        description="Standalone cross-platform installer for C64U Studio (Windows, Linux, macOS).",
+        description="Standalone cross-platform installer & uninstaller for C64U Studio (Windows, Linux, macOS).",
     )
     ap.add_argument("--install-dir", type=Path, default=None, help="Destination installation folder")
+    ap.add_argument("--uninstall", "-u", action="store_true", help="Uninstall an existing C64U Studio installation")
+    ap.add_argument("--purge-settings", action="store_true", help="Also remove user settings when uninstalling")
     ap.add_argument("--gui", action="store_true", help="Launch graphical installer UI")
     ap.add_argument("--cli", "--no-gui", dest="cli", action="store_true", help="Run in terminal/CLI mode without GUI")
     ap.add_argument("--yes", "-y", action="store_true", help="Non-interactive mode (accept all prompts)")
@@ -2119,7 +3270,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = ap.parse_args(argv)
 
     plat = detect_platform()
-    install_dir = (args.install_dir or default_install_dir(plat)).expanduser().resolve()
+    want_uninstall = bool(args.uninstall or _invoked_as_uninstaller())
+    existing = detect_existing_installation(plat, preferred_dir=args.install_dir)
+    if args.install_dir is not None:
+        install_dir = args.install_dir.expanduser().resolve()
+    elif existing is not None:
+        install_dir = existing.install_dir.expanduser().resolve()
+    else:
+        install_dir = default_install_dir(plat).expanduser().resolve()
 
     overwrite_mode = "ask"
     if args.overwrite:
@@ -2127,7 +3285,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     elif args.skip_existing:
         overwrite_mode = "skip_all"
 
-    # Decide GUI vs CLI mode cleanly
     use_gui = False
     if args.gui:
         use_gui = can_launch_gui()
@@ -2147,6 +3304,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 from_source=args.from_source,
                 modernttk_source=args.modernttk_source,
                 overwrite_mode=overwrite_mode,
+                existing_install=existing,
+                uninstall_mode=want_uninstall,
+                purge_settings=args.purge_settings,
             )
             return gui.run()
         except Exception as exc:
@@ -2158,8 +3318,39 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         gui_mode=False,
     )
 
+    if not want_uninstall and existing is not None and not args.yes and not args.dry_run:
+        choice = _cli_prompt_existing_app_action(existing)
+        if choice == "cancel":
+            print("\nCancelled by user.")
+            return 1
+        if choice == "uninstall":
+            want_uninstall = True
+        elif choice == "update" and overwrite_mode == "ask":
+            ctx.overwrite_mode = "overwrite_all"
+
+    if want_uninstall:
+        if not args.dry_run and not ctx.confirm(
+            "Confirm Uninstall",
+            f"Uninstall C64U Studio from {install_dir} and remove its OS registrations/shortcuts?",
+        ):
+            print("\nUninstall cancelled.")
+            return 1
+        try:
+            uninstall_c64u_studio(
+                install_dir,
+                plat,
+                info=existing,
+                purge_settings=args.purge_settings,
+                dry_run=args.dry_run,
+                ctx=ctx,
+            )
+            return 0
+        except Exception as exc:
+            print(f"\nERROR: Uninstall failed: {exc}")
+            return 1
+
     print("========================================================================")
-    print("  C64U STUDIO — STANDALONE CROSS-PLATFORM INSTALLER")
+    print(f"  C64U STUDIO — STANDALONE CROSS-PLATFORM INSTALLER v{INSTALLER_VERSION}")
     print(f"  Platform: {plat.os_name} ({plat.arch})  |  Package Manager: {plat.pkg_manager or 'manual'}")
     print(f"  Install Folder: {install_dir}")
     print("========================================================================")
@@ -2180,14 +3371,27 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if not args.skip_toolchains:
             install_toolchains(install_dir, plat, dry_run=args.dry_run, ctx=ctx)
 
+        uninst_path = install_uninstaller_copy(install_dir, plat, dry_run=args.dry_run, ctx=ctx)
+
+        shortcuts: List[Path] = []
         if not args.skip_shortcuts:
-            create_os_shortcuts(
+            shortcuts = create_os_shortcuts(
                 install_dir,
                 plat,
                 create_desktop=not args.no_desktop_shortcut,
+                uninstaller_path=uninst_path,
                 dry_run=args.dry_run,
                 ctx=ctx,
             )
+
+        register_installation(
+            install_dir,
+            plat,
+            uninstaller_path=uninst_path,
+            shortcuts=shortcuts,
+            dry_run=args.dry_run,
+            ctx=ctx,
+        )
     except InstallCancelled as exc:
         print(f"\n{exc}")
         return 1

@@ -555,3 +555,178 @@ def test_high_res_icons_and_bounded_linux_make_jobs() -> None:
 
     assert 1 <= installer._safe_make_jobs() <= 4
     assert 1 <= setup_studio._safe_make_jobs() <= 4
+
+
+def test_installer_registration_detection_and_full_uninstall_linux(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    desk_dir = fake_home / "Desktop"
+    monkeypatch.setattr(installer.Path, "home", classmethod(lambda cls: fake_home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(fake_home / ".config"))
+    monkeypatch.setattr(installer, "_user_desktop_dir", lambda _p: desk_dir)
+    monkeypatch.setattr(installer.shutil, "which", lambda _cmd: None)
+
+    plat = installer.PlatformInfo(os_name="linux", arch="x64", distro_id="fedora", pkg_manager="dnf")
+    inst_dir = tmp_path / "custom_c64u"
+    inst_dir.mkdir()
+    (inst_dir / "C64U-Studio").write_bytes(b"ELF_STUDIO")
+    (inst_dir / "VERSION").write_text("0.3.1\n", encoding="utf-8")
+
+    font_dir = fake_home / ".local" / "share" / "fonts" / "c64u-studio"
+    font_dir.mkdir(parents=True)
+    (font_dir / "PetMe64.ttf").write_bytes(b"TTF")
+    settings_path = fake_home / ".config" / "c64u-studio" / "studio_settings.json"
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    settings_path.write_text('{"c64u_host": "172.16.2.64"}\n', encoding="utf-8")
+
+    ctx = installer.InstallContext(overwrite_mode="overwrite_all", assume_yes=True)
+    uninst_path = installer.install_uninstaller_copy(inst_dir, plat, ctx=ctx)
+    assert uninst_path is not None and uninst_path.is_file()
+
+    shortcuts = installer.create_os_shortcuts(
+        inst_dir,
+        plat,
+        create_menu=True,
+        create_desktop=True,
+        uninstaller_path=uninst_path,
+        ctx=ctx,
+    )
+    assert any(p.name == "c64u-studio.desktop" for p in shortcuts)
+    assert any(p.name == "c64u-studio-uninstall.desktop" for p in shortcuts)
+    assert any(p.name == "C64U-Studio.desktop" for p in shortcuts)
+    assert "Actions=Uninstall;" in (fake_home / ".local" / "share" / "applications" / "c64u-studio.desktop").read_text(
+        encoding="utf-8"
+    )
+
+    mf = installer.register_installation(inst_dir, plat, uninstaller_path=uninst_path, shortcuts=shortcuts, ctx=ctx)
+    assert mf is not None and mf.is_file()
+    assert (inst_dir / installer.INSTALL_MANIFEST_FILENAME).is_file()
+
+    detected = installer.detect_existing_installation(plat)
+    assert detected is not None
+    assert detected.install_dir.resolve() == inst_dir.resolve()
+    assert detected.version == "0.3.1"
+    assert detected.source == "manifest"
+
+    assert not installer._is_safe_uninstall_dir(fake_home)
+    with pytest.raises(RuntimeError, match="Refusing to delete protected"):
+        installer.uninstall_c64u_studio(fake_home, plat, ctx=ctx)
+
+    assert installer.uninstall_c64u_studio(inst_dir, plat, info=detected, purge_settings=False, ctx=ctx) is True
+    assert not inst_dir.exists()
+    assert not mf.exists()
+    assert not font_dir.exists()
+    assert not (fake_home / ".local" / "share" / "applications" / "c64u-studio.desktop").exists()
+    assert not (fake_home / ".local" / "share" / "applications" / "c64u-studio-uninstall.desktop").exists()
+    assert not (desk_dir / "C64U-Studio.desktop").exists()
+    assert settings_path.is_file()
+    assert installer.detect_existing_installation(plat) is None
+
+
+def test_installer_windows_registry_detection_and_gui_update_vs_uninstall(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if not installer.can_launch_gui():
+        pytest.skip("GUI display unavailable")
+
+    plat_win = installer.PlatformInfo(os_name="windows", arch="x64", distro_id="windows", pkg_manager="winget")
+    inst_dir = tmp_path / "C64U-Studio"
+    inst_dir.mkdir()
+    (inst_dir / "C64U-Studio.exe").write_bytes(b"MZ")
+    (inst_dir / "VERSION").write_text("0.3.0\n", encoding="utf-8")
+
+    monkeypatch.setattr(
+        installer,
+        "_read_windows_uninstall_registry",
+        lambda: {"DisplayName": "C64U Studio", "DisplayVersion": "0.3.0", "InstallLocation": str(inst_dir)},
+    )
+    monkeypatch.setattr(installer, "user_install_manifest_path", lambda _p: tmp_path / "manifest.json")
+
+    detected = installer.detect_existing_installation(plat_win)
+    assert detected is not None
+    assert detected.source == "registry"
+    assert detected.version == "0.3.0"
+    assert detected.install_dir.resolve() == inst_dir.resolve()
+
+    gui = installer.InstallerGUI(plat_win, inst_dir, existing_install=detected)
+    try:
+        gui.root.update()
+        assert gui.var_action.get() == "update"
+        assert "update" in gui.btn_install.cget("text").lower()
+        assert str(gui.btn_uninstall.cget("state")) == "normal"
+        assert gui.existing_card.winfo_ismapped()
+
+        gui.var_action.set("uninstall")
+        gui._sync_action_ui()
+        gui.root.update()
+        assert "uninstall" in gui.btn_install.cget("text").lower()
+        assert gui.cb_purge_settings.winfo_ismapped()
+
+        root_h = gui.root.winfo_height()
+        root_y = gui.root.winfo_rooty()
+        for btn in (gui.btn_install, gui.btn_uninstall, gui.btn_close):
+            btn_bottom = (btn.winfo_rooty() - root_y) + btn.winfo_height()
+            assert 0 < btn_bottom <= root_h
+    finally:
+        gui.root.destroy()
+
+
+def test_studio_completion_popup_on_save_build_and_ai_finish(
+    tk_root, isolated_settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from c64u_studio.agy_cli import AgyPromptResult
+
+    app = C64StudioApp(root=tk_root, skip_boot=True, start_maximized=False)
+    tk_root.update_idletasks()
+
+    dlg = app.show_completion_popup("Build Complete", "demo.prg built (128 bytes).", detail="demo.prg", force_show=True)
+    assert dlg is not None and dlg.winfo_exists()
+    ok_btn = getattr(dlg, "_ok_button", None)
+    assert ok_btn is not None and ok_btn.cget("text") == "OK"
+    ok_btn.invoke()
+    tk_root.update_idletasks()
+    assert not dlg.winfo_exists()
+
+    app.set_ui_mode(UI_MODE_RETRO, persist=False)
+    dlg_retro = app.show_completion_popup("Save Complete", 'Saved "demo.bas".', force_show=True)
+    assert dlg_retro is not None and dlg_retro.winfo_exists()
+    dlg_retro._ok_button.invoke()
+    tk_root.update_idletasks()
+    assert not dlg_retro.winfo_exists()
+    app.set_ui_mode(UI_MODE_MODERN, persist=False)
+
+    bas_file = tmp_path / "hello.bas"
+    bas_file.write_text('10 PRINT "HI"\n', encoding="utf-8")
+    app.load_project_file(bas_file)
+    app.py_text.insert("end", '20 GOTO 10\n')
+    app._last_completion_popup = None
+    assert app.action_save_file() is True
+    assert app._last_completion_popup is not None
+    assert app._last_completion_popup[0] == "Save Complete"
+    assert "hello.bas" in app._last_completion_popup[1]
+
+    app._last_completion_popup = None
+    app.action_build(_skip_save_prompt=True)
+    assert app._last_completion_popup is not None
+    assert app._last_completion_popup[0] == "Build Complete"
+    assert "hello.prg" in app._last_completion_popup[1]
+
+    monkeypatch.setattr(
+        app.agy,
+        "run_prompt",
+        lambda *_a, **_kw: AgyPromptResult(
+            success=True,
+            response_text="All done!",
+            stderr="",
+            return_code=0,
+            command=["agy"],
+            code_blocks=[],
+            touched_files=[],
+        ),
+    )
+    app._last_completion_popup = None
+    app.action_send_agy_prompt(prompt_override="Explain line 10")
+    assert app._last_completion_popup is not None
+    assert app._last_completion_popup[0] == "AI Finished"
