@@ -2,7 +2,7 @@
 Dual-style GitHub Releases Auto-Update Dialog for C64U Studio.
 
 Mirrors SignalWin's ``UpdateDialog`` experience while adapting automatically to
-C64U Studio's active UI style (ModernTtk Fluent or Classic Retro C64 Mode):
+C64U Studio's ModernTtk Fluent UI style:
 - Displays Current vs. Latest version badges and asset size
 - Renders GitHub Release Notes in a scrollable viewer
 - Streams verified HTTPS downloads with live progress bar & cancellation
@@ -61,28 +61,10 @@ class UpdateDialog:
         self.skip_btn: Any = None
         self.later_btn: Any = None
         self._pb: Any = None
-        self._retro_pb_canvas: Optional[tk.Canvas] = None
         self._footer_frame: Any = None
 
     def show_tk(self) -> tk.Toplevel:
-        retro_t = getattr(self.parent, "_retro_theme_dict", None)
-        t = retro_t() if callable(retro_t) else {
-            "border_idle": "#6C5EB5",
-            "paper": "#352879",
-            "ink": "#FFFFFF",
-            "accent": "#70A4B2",
-            "accent_bright": "#B8C76F",
-            "panel_bg": "#241B58",
-            "editor_bg": "#1A1342",
-            "button_bg": "#50459B",
-            "button_fg": "#FFFFFF",
-            "success": "#9AD284",
-            "danger": "#9A6759",
-            "cyan": "#70A4B2",
-            "font_family": "Courier New",
-        }
-        ms = ModalStyle(self.parent, t)
-        modern = ms.is_modern
+        ms = ModalStyle(self.parent)
 
         dlg = tk.Toplevel(self.parent.root)
         self.dlg = dlg
@@ -91,15 +73,13 @@ class UpdateDialog:
 
         ms.configure_window(
             dlg,
-            title=f"Update Available — C64U Studio v{self.release.version}"
-            if modern
-            else f"UPDATE AVAILABLE // C64U STUDIO v{self.release.version}",
+            title=f"Update Available — C64U Studio v{self.release.version}",
             geometry="600x480",
             minsize=(500, 380),
         )
         dlg._preferred_size = (600, 480)
 
-        pad_x = 16 if modern else 12
+        pad_x = 16
         outer = ms.frame(dlg, surface="bg")
         outer.pack(fill=tk.BOTH, expand=True, padx=pad_x, pady=12)
 
@@ -108,19 +88,15 @@ class UpdateDialog:
         hdr.pack(fill=tk.X, pady=(0, 8))
         ms.label(
             hdr,
-            text="A new version of C64U Studio is available"
-            if modern
-            else f"[ NEW VERSION AVAILABLE: C64U STUDIO v{self.release.version} ]",
+            text="A new version of C64U Studio is available",
             surface="bg",
             bold=True,
             font_size_delta=3,
-            retro_fg_key="accent_bright",
-            retro_size=10,
         ).pack(anchor="w")
 
         ver_row = ms.frame(hdr, surface="bg")
         ver_row.pack(fill=tk.X, pady=(6, 0))
-        if modern and HAS_MODERNTTK:
+        if HAS_MODERNTTK:
             StudioBadge(ver_row, text=f"Current: v{APP_VERSION}", bootstyle="secondary-subtle").pack(
                 side=tk.LEFT, padx=(0, 6)
             )
@@ -135,15 +111,6 @@ class UpdateDialog:
                     muted=True,
                     font_size_delta=-1,
                 ).pack(side=tk.LEFT)
-        else:
-            size_txt = f"  •  {_fmt_mb(self.release.asset_size)}" if self.release.asset_size > 0 else ""
-            ms.label(
-                ver_row,
-                text=f"CURRENT: v{APP_VERSION}   -->   LATEST: v{self.release.version}{size_txt}",
-                surface="bg",
-                retro_fg_key="cyan",
-                retro_size=8,
-            ).pack(side=tk.LEFT)
 
         # Release notes box
         notes_outer, notes_body = ms.card(
@@ -184,16 +151,8 @@ class UpdateDialog:
         )
         self.status_lbl.pack(fill=tk.X, pady=(0, 6))
 
-        if modern and HAS_MODERNTTK and hasattr(mtk, "ProgressBar"):
+        if HAS_MODERNTTK and hasattr(mtk, "ProgressBar"):
             self._pb = mtk.ProgressBar(outer, value=0.0, bootstyle="primary", show_percent=True, width=550)
-        else:
-            self._retro_pb_canvas = tk.Canvas(
-                outer,
-                height=18,
-                bg=str(t["editor_bg"]),
-                highlightthickness=1,
-                highlightbackground=str(t["accent"]),
-            )
 
         # Footer action bar
         foot = ms.frame(outer, surface="bg")
@@ -311,8 +270,6 @@ class UpdateDialog:
 
         if self._pb is not None:
             self._pb.pack(fill=tk.X, pady=(0, 8), before=self._footer_frame)
-        elif self._retro_pb_canvas is not None:
-            self._retro_pb_canvas.pack(fill=tk.X, pady=(0, 8), before=self._footer_frame)
 
         asset_name = self.release.asset_name or "C64U-Studio"
         if self.status_lbl is not None:
@@ -357,12 +314,6 @@ class UpdateDialog:
         try:
             if self._pb is not None:
                 self._pb.set(clamped)
-            elif self._retro_pb_canvas is not None:
-                c = self._retro_pb_canvas
-                w = max(200, c.winfo_width())
-                c.delete("all")
-                c.create_rectangle(0, 0, int(w * clamped / 100.0), 18, fill="#9AD284", outline="")
-                c.create_text(w // 2, 9, text=f"{clamped:.0f}%", fill="#FFFFFF", font=("Courier New", 8, "bold"))
             if self.status_lbl is not None:
                 self.status_lbl.configure(text=status)
         except tk.TclError:

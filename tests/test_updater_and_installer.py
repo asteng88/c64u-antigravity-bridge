@@ -16,7 +16,7 @@ import pytest
 import c64u_studio
 import install_c64u_studio as installer
 from c64u_studio.c64_studio import C64StudioApp
-from c64u_studio.modern_ui import UI_MODE_MODERN, UI_MODE_RETRO
+from c64u_studio.modern_ui import UI_MODE_MODERN
 from c64u_studio.update_dialog import UpdateDialog
 from c64u_studio.updater import (
     GITHUB_REPO,
@@ -282,14 +282,12 @@ def test_update_dialog_and_help_menu_integration(tk_root, isolated_settings) -> 
     saved = json.loads(isolated_settings.read_text(encoding="utf-8"))
     assert saved["skipped_update_version"] == "0.9.0"
 
-    # Retro Mode rendering check
-    app.set_ui_mode(UI_MODE_RETRO, persist=False)
-    tk_root.update_idletasks()
+    # Explicit UpdateDialog instantiation check
     rel = ReleaseInfo(
         tag_name="v0.9.1",
         version="0.9.1",
         name="C64U Studio v0.9.1",
-        body="Retro style update dialog test",
+        body="Modern update dialog test",
         html_url=f"https://github.com/{GITHUB_REPO}/releases/tag/v0.9.1",
         asset_name=None,
         asset_url=None,
@@ -297,11 +295,10 @@ def test_update_dialog_and_help_menu_integration(tk_root, isolated_settings) -> 
         asset_sha256=None,
         is_newer=True,
     )
-    retro_upd = UpdateDialog(app, rel)
-    d = retro_upd.show_tk()
-    assert int(d.cget("highlightthickness")) == 6
+    upd2 = UpdateDialog(app, rel)
+    d = upd2.show_tk()
+    assert int(d.cget("highlightthickness")) == 0
     d.destroy()
-    app.set_ui_mode(UI_MODE_MODERN, persist=False)
     tk_root.update_idletasks()
 
 
@@ -688,14 +685,6 @@ def test_studio_completion_popup_on_save_build_and_ai_finish(
     ok_btn.invoke()
     tk_root.update_idletasks()
     assert not dlg.winfo_exists()
-
-    app.set_ui_mode(UI_MODE_RETRO, persist=False)
-    dlg_retro = app.show_completion_popup("Save Complete", 'Saved "demo.bas".', force_show=True)
-    assert dlg_retro is not None and dlg_retro.winfo_exists()
-    dlg_retro._ok_button.invoke()
-    tk_root.update_idletasks()
-    assert not dlg_retro.winfo_exists()
-    app.set_ui_mode(UI_MODE_MODERN, persist=False)
 
     bas_file = tmp_path / "hello.bas"
     bas_file.write_text('10 PRINT "HI"\n', encoding="utf-8")

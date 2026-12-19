@@ -1,6 +1,6 @@
 """
-Retro Commodore 64 Themes, Bundled Bitmap Font Registration,
-and Attribution Credits for the C64U Studio Lookalike Studio.
+Bundled Commodore 64 Bitmap Font Registration and Attribution Credits
+for C64U Studio.
 
 Font Attribution & Credits:
 ---------------------------
@@ -189,50 +189,3 @@ FONT_CREDITS_TEXT = (
     "   • Al Charpentier & Charles Winterble (MOS 6567/6569 VIC-II Video)\n"
     "   • Bob Yannes (MOS 6581/8580 SID Sound Interface Device)"
 )
-
-
-THEMES: dict[str, dict[str, object]] = {
-    "Commodore 64": {
-        "id": "c64",
-        "name": "Commodore 64 BASIC V2",
-        "boot_banner": "    **** COMMODORE 64 BASIC V2 ****\n 64K RAM SYSTEM  38911 BASIC BYTES FREE",
-        "ready_prompt": "READY.",
-        "border_idle": "#70A4B2",  # Authentic VIC-II Light Blue ($0E)
-        "border_active_1": ["#6C5EB5", "#70A4B2", "#B8C76F", "#883932", "#FFFFFF", "#352879"],
-        "border_active_2": ["#9AD284", "#352879", "#6F3D86", "#588D43", "#70A4B2", "#B8C76F"],
-        "paper": "#352879",         # Authentic VIC-II Dark Blue ($06)
-        "panel_bg": "#221955",      # Deep C64 CRT cavity blue
-        "panel_fg": "#70A4B2",      # Light Blue text
-        "editor_bg": "#1B1447",     # High-contrast dark blue for code editing
-        "editor_fg": "#70A4B2",     # Classic C64 Light Blue code text
-        "gutter_bg": "#140E36",     # Line number gutter background
-        "gutter_fg": "#6C5EB5",     # Line number gutter foreground
-        "ink": "#70A4B2",           # Light Blue text
-        "accent": "#B8C76F",        # C64 Yellow ($07)
-        "accent_bright": "#FFFFFF", # C64 White ($01)
-        "highlight": "#70A4B2",     # Light Blue highlight
-        "cyan": "#70A4B2",          # C64 Cyan/Light Blue
-        "success": "#9AD284",       # C64 Light Green ($0D)
-        "warning": "#B8C76F",       # C64 Yellow ($07)
-        "danger": "#9A6759",        # C64 Light Red ($0A)
-        "button_bg": "#70A4B2",     # Reversed PETSCII Light Blue button
-        "button_fg": "#352879",     # Dark Blue text on Light Blue button
-        "button_active_bg": "#FFFFFF",
-        "button_active_fg": "#352879",
-        "input_bg": "#1B1447",
-        "input_fg": "#FFFFFF",
-        "bar_bg": "#140E36",
-        "bar_fg": "#9AD284",
-        "bar_alt": "#70A4B2",
-        "rainbow": ["#883932", "#675200", "#B8C76F", "#588D43", "#70A4B2", "#6F3D86"],
-        "font_family": "Pet Me 64",
-        # Syntax highlighting colors (authentic C64 palette)
-        "syn_opcode": "#FFFFFF",     # White for 6502 opcodes
-        "syn_directive": "#B8C76F",  # Yellow for KickAssembler directives
-        "syn_number": "#9AD284",     # Light Green for hex/binary literals ($D020, #$00)
-        "syn_label": "#58C8D8",      # Bright Cyan for labels & symbols
-        "syn_comment": "#8A7BCE",    # Soft Lavender/Blue for comments
-        "syn_string": "#B8C76F",     # Yellow for strings
-        "syn_hardware": "#FF9E88",   # Light Red/Orange for VIC-II / SID / CIA registers
-    },
-}

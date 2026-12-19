@@ -106,8 +106,8 @@ def _legacy_sprite_to_frame(legacy_spr: Any, name: str = "frame_0") -> MultiPlat
 
 class SpriteStudioWindow:
     """
-    Native Python Commodore 64 Sprite Generator, Tidy-Up Importer, and Animation Studio.
-    Adapts automatically to ModernTtk or Retro C64 styling based on ``parent.ui_mode``.
+    Native Python Commodore 64 Sprite Generator, Tidy-Up Importer, and Animation Studio
+    styled with ModernTtk.
     """
 
     MAX_UNDO = 50
@@ -115,7 +115,7 @@ class SpriteStudioWindow:
     def __init__(
         self,
         parent: Any,
-        retro_theme: Dict[str, Any],
+        retro_theme: Optional[Dict[str, Any]] = None,
         *,
         on_send_to_editor: Optional[Callable[[str, str, str], None]] = None,
         on_scan_game_sprites: Optional[Callable[[], List[DiscoveredSpriteGroup]]] = None,
@@ -125,12 +125,12 @@ class SpriteStudioWindow:
         initial_tab: str = "animate",
     ) -> None:
         self.parent = parent
-        self.retro_theme = retro_theme
+        self.retro_theme = retro_theme or {}
         self.on_send_to_editor = on_send_to_editor
         self.on_scan_game_sprites = on_scan_game_sprites
         self.on_reinsert_sprite_group = on_reinsert_sprite_group
         self._initial_tab = initial_tab
-        self.ms = ModalStyle(parent, retro_theme)
+        self.ms = ModalStyle(parent)
         self.win: Optional[tk.Toplevel] = None
         self.discovered_groups: List[DiscoveredSpriteGroup] = []
         self.active_source_group: Optional[DiscoveredSpriteGroup] = None
@@ -655,7 +655,7 @@ class SpriteStudioWindow:
             canvas_holder,
             bg=bg_col,
             highlightthickness=1,
-            highlightbackground=ms.palette.border if ms.is_modern and ms.palette else str(self.retro_theme["accent"]),
+            highlightbackground=ms.palette.border if ms.palette else "#334155",
             cursor="crosshair",
         )
         self.canvas.pack(fill=tk.BOTH, expand=True)
@@ -846,7 +846,7 @@ class SpriteStudioWindow:
             list_outer,
             bg=ms.surface_alt,
             highlightthickness=1,
-            highlightbackground=ms.palette.border if ms.is_modern and ms.palette else str(self.retro_theme["accent"]),
+            highlightbackground=ms.palette.border if ms.palette else "#334155",
             yscrollcommand=sb.set,
         )
         self.game_groups_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
@@ -892,7 +892,7 @@ class SpriteStudioWindow:
             height=170,
             bg=ms.surface_alt,
             highlightthickness=1,
-            highlightbackground=ms.palette.border if ms.is_modern and ms.palette else str(self.retro_theme["accent"]),
+            highlightbackground=ms.palette.border if ms.palette else "#334155",
         )
         self.preview_canvas.pack(fill=tk.X, pady=(0, 8))
 
@@ -1235,21 +1235,7 @@ class SpriteStudioWindow:
         var: Optional[tk.BooleanVar],
         command: Optional[Callable[[], None]] = None,
     ) -> tk.Widget:
-        if self.ms.is_modern:
-            return StudioCheckbox(master, text=text, variable=var, command=command, bootstyle="primary")
-        t = self.retro_theme
-        return tk.Checkbutton(
-            master,
-            text=text.upper(),
-            variable=var,
-            command=command,
-            font=(self.ms.retro_font, 7, "bold"),
-            bg=str(t["panel_bg"]),
-            fg=str(t["ink"]),
-            selectcolor=str(t["editor_bg"]),
-            activebackground=str(t["panel_bg"]),
-            cursor="hand2",
-        )
+        return StudioCheckbox(master, text=text, variable=var, command=command, bootstyle="primary")
 
     def _bind_shortcuts(self, win: tk.Toplevel) -> None:
         win.bind("<Control-z>", lambda _e: self.undo())
@@ -1601,9 +1587,9 @@ class SpriteStudioWindow:
             if onion and self.current_frame_idx > 0
             else None
         )
-        grid_col = "#2A3142" if self.ms.is_modern else "#463B8C"
-        bg_a = "#181C24" if self.ms.is_modern else "#1A1342"
-        bg_b = "#202530" if self.ms.is_modern else "#221A52"
+        grid_col = "#2A3142"
+        bg_a = "#181C24"
+        bg_b = "#202530"
 
         # Draw pixel cells
         for y in range(f.height):
@@ -1907,7 +1893,7 @@ class SpriteStudioWindow:
             self._thumb_photos.append(photo)
             is_cur = idx == self.current_frame_idx
             border_c = (
-                self.ms.palette.primary if (self.ms.is_modern and self.ms.palette) else str(self.retro_theme["accent_bright"])
+                self.ms.palette.primary if self.ms.palette else "#38bdf8"
             )
             btn = tk.Button(
                 self.filmstrip_inner,
@@ -1941,7 +1927,7 @@ class SpriteStudioWindow:
         else:
             self._playing = True
             if self.play_btn is not None:
-                self.play_btn.configure(text="Pause" if self.ms.is_modern else "⏸ PAUSE")
+                self.play_btn.configure(text="Pause")
             self._tick_playback(self.current_frame_idx)
 
     def _stop_playback(self) -> None:
@@ -1953,7 +1939,7 @@ class SpriteStudioWindow:
                 pass
         self._play_after_id = None
         if self.play_btn is not None and self.play_btn.winfo_exists():
-            self.play_btn.configure(text="Play" if self.ms.is_modern else "▶ PLAY")
+            self.play_btn.configure(text="Play")
 
     def _tick_playback(self, frame_idx: int) -> None:
         if not self._playing or self.win is None or not self.win.winfo_exists():

@@ -2,15 +2,13 @@
 ModernTtk UI Layer & Settings Modal for C64U Studio.
 
 Provides:
-- Safe ModernTtk import (installed package or local ``p:/ModernTtk`` sibling checkout).
-- UI mode constants (``"modern"`` default vs. ``"retro"`` classic C64 CRT mode).
+- Safe ModernTtk import (bundled vendored copy or local checkout).
 - ModernTtk theme palette -> Studio code-editor / syntax-highlighting palette bridge.
 - Thin subclasses of ModernTtk widgets (``StudioButton``, ``StudioBadge``, ``StudioSwitch``,
   ``StudioCheckbox``, ``StudioCombobox``, ``StudioEntry``, ``StudioSearchBar``,
-  ``StudioScrollbar``, ``StudioSegmentedButton``) so all existing Studio actions and
-  tests work identically while rendering 4x supersampled ModernTtk controls.
-- ``StudioSettingsModal`` for live switching between Modern Mode and Retro Mode,
-  ModernTtk theme selection, dark/light toggle, motion preference, and AI defaults.
+  ``StudioScrollbar``, ``StudioSegmentedButton``) rendering 4x supersampled Fluent controls.
+- ``StudioSettingsModal`` for C64U hardware connection, ModernTtk theme selection,
+  dark/light toggle, motion preference, and AI defaults.
 """
 
 from __future__ import annotations
@@ -101,8 +99,7 @@ mtk = _import_modernttk()
 HAS_MODERNTTK: bool = mtk is not None
 
 UI_MODE_MODERN = "modern"
-UI_MODE_RETRO = "retro"
-DEFAULT_UI_MODE = UI_MODE_MODERN if HAS_MODERNTTK else UI_MODE_RETRO
+DEFAULT_UI_MODE = UI_MODE_MODERN
 DEFAULT_MODERN_THEME = "fluent_dark"
 
 MODERN_THEMES: Tuple[str, ...] = (
@@ -146,12 +143,8 @@ _IGNORED_TK_KWARGS = frozenset(
 
 
 def normalize_ui_mode(value: Optional[str]) -> str:
-    raw = (value or "").strip().lower()
-    if raw in ("retro", "classic", "c64"):
-        return UI_MODE_RETRO
-    if raw in ("modern", "modernttk", "fluent"):
-        return UI_MODE_MODERN if HAS_MODERNTTK else UI_MODE_RETRO
-    return DEFAULT_UI_MODE
+    """C64U Studio uses the ModernTtk UI exclusively."""
+    return UI_MODE_MODERN
 
 
 def normalize_modern_theme(value: Optional[str]) -> str:
@@ -1043,6 +1036,7 @@ MENU_ITEM_ICONS: Dict[str, str] = {
     "btn-gd-tileset": "layers",
     "btn-gd-isotiles": "layers",
     "btn-gd-koala": "monitor",
+    "btn-load-screen-studio": "monitor",
     "btn-gd-song": "music",
     "btn-gd-levels": "sliders",
     "btn-gd-build": "wrench",
@@ -1144,88 +1138,47 @@ class SegmentItemHandle:
         return int(self._seg.winfo_exists())
 
 
-class _RetroChoiceProxy:
-    """Thin `.set(val, notify=True)` / `.get()` proxy for Retro C64 Settings controls."""
-
-    def __init__(
-        self,
-        var: tk.StringVar,
-        command: Optional[Callable[[str], None]] = None,
-        widget: Optional[tk.Widget] = None,
-    ) -> None:
-        self._var = var
-        self._command = command
-        self.widget = widget
-
-    def get(self) -> str:
-        return self._var.get()
-
-    def set(self, value: str, notify: bool = True) -> None:
-        self._var.set(value)
-        if notify and self._command is not None:
-            self._command(value)
-
-
-def is_modern_ui(parent: Any) -> bool:
-    """Return True when ``parent`` is currently running in Modern Mode with ModernTtk available."""
-    return bool(HAS_MODERNTTK and getattr(parent, "ui_mode", UI_MODE_RETRO) == UI_MODE_MODERN)
+def is_modern_ui(parent: Any = None) -> bool:
+    """Return True when ModernTtk is available (C64U Studio is Modern-only)."""
+    return bool(HAS_MODERNTTK)
 
 
 class ModalStyle:
-    """
-    Dual-style popup builder that renders either sleek ModernTtk Fluent surfaces
-    (when Studio is in Modern Mode) or authentic Commodore 64 CRT styling
-    (when Studio is in Retro Mode).
-    """
+    """ModernTtk Fluent popup builder for all C64U Studio dialogs."""
 
-    def __init__(self, parent: Any, retro_theme: Dict[str, Any]) -> None:
+    def __init__(self, parent: Any, _theme: Optional[Dict[str, Any]] = None) -> None:
         self.parent = parent
-        self.retro_theme = retro_theme
-        self.is_modern = is_modern_ui(parent)
-        self.palette = mtk.ThemeManager.instance().palette if self.is_modern else None
-        self.retro_font = str(retro_theme.get("font_family", "Courier New"))
-        self.code_font = pick_modern_code_font() if self.is_modern else self.retro_font
-        self.ui_font = (
-            getattr(self.palette, "font_family", default_ui_font())
-            if self.is_modern and self.palette is not None
-            else self.retro_font
-        )
+        self.is_modern = True
+        self.palette = mtk.ThemeManager.instance().palette
+        self.code_font = pick_modern_code_font()
+        self.ui_font = getattr(self.palette, "font_family", default_ui_font())
 
     @property
     def bg(self) -> str:
-        if self.is_modern and self.palette is not None:
-            return self.palette.bg
-        return str(self.retro_theme["paper"])
+        return self.palette.bg
 
     @property
     def surface(self) -> str:
-        if self.is_modern and self.palette is not None:
-            return self.palette.surface
-        return str(self.retro_theme["panel_bg"])
+        return self.palette.surface
 
     @property
     def surface_alt(self) -> str:
-        if self.is_modern and self.palette is not None:
-            return self.palette.surface_alt
-        return str(self.retro_theme["editor_bg"])
+        return self.palette.surface_alt
 
     def role_fg(self, role: str) -> str:
-        if self.is_modern and self.palette is not None:
-            p = self.palette
-            return {
-                "primary": p.primary,
-                "accent": p.primary,
-                "accent_bright": p.fg,
-                "success": p.success,
-                "warning": p.warning,
-                "danger": p.danger,
-                "info": p.info,
-                "cyan": p.info,
-                "muted": p.fg_muted,
-                "ink": p.fg,
-            }.get(role, p.fg)
-        t = self.retro_theme
-        return str(t.get(role, t.get("ink", "#FFFFFF")))
+        p = self.palette
+        return {
+            "primary": p.primary,
+            "accent": p.primary,
+            "accent_bright": p.fg,
+            "success": p.success,
+            "warning": p.warning,
+            "danger": p.danger,
+            "info": p.info,
+            "cyan": p.info,
+            "muted": p.fg_muted,
+            "ink": p.fg,
+        }.get(role, p.fg)
 
     def configure_window(
         self,
@@ -1245,52 +1198,32 @@ class ModalStyle:
             dlg.minsize(minsize[0], minsize[1])
         if transient:
             dlg.transient(self.parent.root)
-        if self.is_modern and self.palette is not None:
-            dlg.configure(bg=self.palette.bg, highlightthickness=0)
-        else:
-            t = self.retro_theme
-            dlg.configure(
-                bg=str(t["paper"]),
-                highlightthickness=6,
-                highlightbackground=str(t.get(retro_border_key, t["border_idle"])),
-            )
+        dlg.configure(bg=self.palette.bg, highlightthickness=0)
 
     def header(
         self,
         master: tk.Misc,
         *,
         modern_title: str,
-        retro_title: str,
+        retro_title: str = "",
         badge: Optional[str] = None,
         badge_style: str = "primary-subtle",
         retro_fg_key: str = "accent",
         retro_size: int = 10,
     ) -> tk.Widget:
         """Create and pack the modal title header, returning the primary title label."""
-        if self.is_modern and self.palette is not None:
-            hdr = mtk.Frame(master, surface_role="bg")
-            hdr.pack(fill=tk.X, padx=18, pady=(16, 10))
-            lbl = mtk.Label(
-                hdr,
-                text=modern_title,
-                surface_role="bg",
-                bold=True,
-                font_size_delta=3,
-            )
-            lbl.pack(side=tk.LEFT)
-            if badge:
-                StudioBadge(hdr, text=badge, bootstyle=badge_style).pack(side=tk.RIGHT)
-            return lbl
-        t = self.retro_theme
-        lbl = tk.Label(
-            master,
-            text=retro_title,
-            font=(self.retro_font, retro_size, "bold"),
-            bg=str(t["panel_bg"]),
-            fg=str(t.get(retro_fg_key, t["accent"])),
-            pady=8,
+        hdr = mtk.Frame(master, surface_role="bg")
+        hdr.pack(fill=tk.X, padx=18, pady=(16, 10))
+        lbl = mtk.Label(
+            hdr,
+            text=modern_title or retro_title,
+            surface_role="bg",
+            bold=True,
+            font_size_delta=3,
         )
-        lbl.pack(fill=tk.X, padx=14, pady=(14, 8))
+        lbl.pack(side=tk.LEFT)
+        if badge:
+            StudioBadge(hdr, text=badge, bootstyle=badge_style).pack(side=tk.RIGHT)
         return lbl
 
     def frame(
@@ -1301,15 +1234,7 @@ class ModalStyle:
         padx: int = 0,
         pady: int = 0,
     ) -> tk.Widget:
-        if self.is_modern:
-            return mtk.Frame(master, surface_role=surface, padx=padx, pady=pady)
-        t = self.retro_theme
-        bg_map = {
-            "bg": str(t["paper"]),
-            "surface": str(t["panel_bg"]),
-            "surface_alt": str(t["editor_bg"]),
-        }
-        return tk.Frame(master, bg=bg_map.get(surface, str(t["paper"])), padx=padx, pady=pady)
+        return mtk.Frame(master, surface_role=surface, padx=padx, pady=pady)
 
     def card(
         self,
@@ -1321,28 +1246,8 @@ class ModalStyle:
         retro_pad: Tuple[int, int] = (12, 8),
     ) -> Tuple[tk.Widget, tk.Widget]:
         """Create a section card and return ``(outer_widget, body_frame)``."""
-        if self.is_modern:
-            c = mtk.Card(master, title=title, subtitle=subtitle, padding=padding)
-            return c, c.body
-        t = self.retro_theme
-        c = tk.Frame(
-            master,
-            bg=str(t["panel_bg"]),
-            padx=retro_pad[0],
-            pady=retro_pad[1],
-            highlightthickness=1,
-            highlightbackground=str(t["accent"]),
-        )
-        if title:
-            tk.Label(
-                c,
-                text=title.upper(),
-                font=(self.retro_font, 8, "bold"),
-                bg=str(t["panel_bg"]),
-                fg=str(t["accent_bright"]),
-                anchor="w",
-            ).pack(fill=tk.X, pady=(0, 6))
-        return c, c
+        c = mtk.Card(master, title=title, subtitle=subtitle, padding=padding)
+        return c, c.body
 
     def label(
         self,
@@ -1362,46 +1267,24 @@ class ModalStyle:
         pady: int = 0,
         wraplength: int = 0,
     ) -> tk.Label:
-        if self.is_modern:
-            kw: Dict[str, Any] = {
-                "text": text,
-                "surface_role": surface,
-                "bold": bold,
-                "muted": muted,
-                "font_size_delta": font_size_delta,
-                "justify": justify,
-                "anchor": anchor,
-            }
-            if bootstyle:
-                kw["bootstyle"] = bootstyle
-            if padx:
-                kw["padx"] = padx
-            if pady:
-                kw["pady"] = pady
-            if wraplength:
-                kw["wraplength"] = wraplength
-            return mtk.Label(master, **kw)
-        t = self.retro_theme
-        bg_map = {
-            "bg": str(t["paper"]),
-            "surface": str(t["panel_bg"]),
-            "surface_alt": str(t["editor_bg"]),
-        }
-        kw_r: Dict[str, Any] = {
+        kw: Dict[str, Any] = {
             "text": text,
-            "font": (self.retro_font, retro_size, "bold"),
-            "bg": bg_map.get(surface, str(t["paper"])),
-            "fg": str(t.get(retro_fg_key, t["ink"])),
+            "surface_role": surface,
+            "bold": bold,
+            "muted": muted,
+            "font_size_delta": font_size_delta,
             "justify": justify,
             "anchor": anchor,
         }
+        if bootstyle:
+            kw["bootstyle"] = bootstyle
         if padx:
-            kw_r["padx"] = padx
+            kw["padx"] = padx
         if pady:
-            kw_r["pady"] = pady
+            kw["pady"] = pady
         if wraplength:
-            kw_r["wraplength"] = wraplength
-        return tk.Label(master, **kw_r)
+            kw["wraplength"] = wraplength
+        return mtk.Label(master, **kw)
 
     def button(
         self,
@@ -1423,60 +1306,24 @@ class ModalStyle:
         pady: int = 6,
         anchor: str = "center",
     ) -> Any:
-        if self.is_modern:
-            style_parts = [role]
-            if variant and variant != "filled":
-                style_parts.append(variant)
-            if pill:
-                style_parts.append("pill")
-            bstyle = "-".join(style_parts)
-            kw: Dict[str, Any] = {
-                "text": modern_text if modern_text is not None else text,
-                "command": command,
-                "bootstyle": bstyle,
-                "height": height,
-                "padx": max(10, padx),
-            }
-            if icon:
-                kw["icon"] = icon
-            if width is not None:
-                kw["width"] = width
-            return StudioButton(master, **kw)
-
-        t = self.retro_theme
-        if retro_bg_key:
-            bg = str(t.get(retro_bg_key, t["button_bg"]))
-            fg = retro_fg if retro_fg is not None else (
-                "#000000" if retro_bg_key in ("success", "accent", "warning")
-                else ("#FFFFFF" if retro_bg_key == "danger" else str(t["button_fg"]))
-            )
-        else:
-            role_map = {
-                "success": (str(t["success"]), "#000000"),
-                "danger": (str(t["danger"]), "#FFFFFF"),
-                "warning": (str(t["warning"]), "#000000"),
-                "primary": (str(t["button_bg"]), str(t["button_fg"])),
-                "info": (str(t["accent"]), "#000000"),
-                "secondary": (str(t["panel_bg"]), str(t["panel_fg"])),
-            }
-            bg, fg = role_map.get(role, (str(t["button_bg"]), str(t["button_fg"])))
-            if retro_fg is not None:
-                fg = retro_fg
-        return tk.Button(
-            master,
-            text=text,
-            command=command,
-            font=(self.retro_font, retro_size, "bold"),
-            bg=bg,
-            fg=fg,
-            activebackground=str(t["button_active_bg"]),
-            activeforeground=str(t["button_active_fg"]),
-            relief=tk.FLAT,
-            anchor=anchor,
-            padx=padx,
-            pady=pady,
-            cursor="hand2",
-        )
+        style_parts = [role]
+        if variant and variant != "filled":
+            style_parts.append(variant)
+        if pill:
+            style_parts.append("pill")
+        bstyle = "-".join(style_parts)
+        kw: Dict[str, Any] = {
+            "text": modern_text if modern_text is not None else text,
+            "command": command,
+            "bootstyle": bstyle,
+            "height": height,
+            "padx": max(10, padx),
+        }
+        if icon:
+            kw["icon"] = icon
+        if width is not None:
+            kw["width"] = width
+        return StudioButton(master, **kw)
 
     def set_choice_selected(
         self,
@@ -1487,16 +1334,9 @@ class ModalStyle:
         inactive_style: str = "secondary-subtle",
         pill: bool = False,
     ) -> None:
-        """Toggle a selectable choice/filter button's active state cleanly in either UI mode."""
-        if self.is_modern:
-            suffix = "-pill" if pill else ""
-            btn.configure(bootstyle=f"{active_role}{suffix}" if selected else f"{inactive_style}{suffix}")
-        else:
-            t = self.retro_theme
-            btn.configure(
-                bg=str(t["button_active_bg"]) if selected else str(t["editor_bg"]),
-                fg=str(t["button_active_fg"]) if selected else str(t["ink"]),
-            )
+        """Toggle a selectable choice/filter button's active state."""
+        suffix = "-pill" if pill else ""
+        btn.configure(bootstyle=f"{active_role}{suffix}" if selected else f"{inactive_style}{suffix}")
 
     def entry(
         self,
@@ -1507,25 +1347,12 @@ class ModalStyle:
         width: int = 360,
         height: int = 36,
     ) -> Any:
-        if self.is_modern:
-            return StudioEntry(
-                master,
-                textvariable=textvariable,
-                placeholder=placeholder,
-                width=width,
-                height=height,
-            )
-        t = self.retro_theme
-        return tk.Entry(
+        return StudioEntry(
             master,
             textvariable=textvariable,
-            font=(self.retro_font, 9, "bold"),
-            bg=str(t["input_bg"]),
-            fg=str(t["input_fg"]),
-            insertbackground=str(t["input_fg"]),
-            relief=tk.FLAT,
-            highlightthickness=1,
-            highlightbackground=str(t["accent"]),
+            placeholder=placeholder,
+            width=width,
+            height=height,
         )
 
     def combobox(
@@ -1539,28 +1366,14 @@ class ModalStyle:
         height: int = 32,
     ) -> Any:
         vals = list(values) or [""]
-        if self.is_modern:
-            return StudioCombobox(
-                master,
-                values=vals,
-                textvariable=variable,
-                command=command,
-                width=width,
-                height=height,
-            )
-        t = self.retro_theme
-        menu = tk.OptionMenu(master, variable, *vals, command=command)
-        menu.config(
-            font=(self.retro_font, 8, "bold"),
-            bg=str(t["button_bg"]),
-            fg=str(t["button_fg"]),
-            highlightthickness=1,
-            highlightbackground=str(t["accent"]),
-            relief=tk.FLAT,
-            padx=6,
-            pady=3,
+        return StudioCombobox(
+            master,
+            values=vals,
+            textvariable=variable,
+            command=command,
+            width=width,
+            height=height,
         )
-        return menu
 
     def radiobutton(
         self,
@@ -1572,65 +1385,32 @@ class ModalStyle:
         command: Optional[Callable[[], None]] = None,
         bootstyle: str = "primary",
     ) -> Any:
-        if self.is_modern:
-            return StudioRadioButton(
-                master,
-                text=text,
-                variable=variable,
-                value=value,
-                command=command,
-                bootstyle=bootstyle,
-            )
-        t = self.retro_theme
-        return tk.Radiobutton(
+        return StudioRadioButton(
             master,
             text=text,
             variable=variable,
             value=value,
             command=command,
-            font=(self.retro_font, 8, "bold"),
-            bg=str(t["panel_bg"]),
-            fg=str(t["accent_bright"]),
-            selectcolor=str(t["editor_bg"]),
-            activebackground=str(t["panel_bg"]),
-            activeforeground=str(t["cyan"]),
-            indicatoron=True,
-            cursor="hand2",
+            bootstyle=bootstyle,
         )
 
     def scrollbar(self, master: tk.Misc, *, command: Optional[Callable[..., Any]] = None) -> Any:
-        if self.is_modern:
-            return StudioScrollbar(master, orient="vertical", command=command)
-        return tk.Scrollbar(master, command=command)
+        return StudioScrollbar(master, orient="vertical", command=command)
 
     def listbox(self, master: tk.Misc, *, font_size: int = 9) -> tk.Listbox:
-        if self.is_modern and self.palette is not None:
-            p = self.palette
-            return tk.Listbox(
-                master,
-                font=(self.code_font, max(9, font_size)),
-                bg=p.input_bg,
-                fg=p.fg,
-                selectbackground=p.primary,
-                selectforeground=p.role_text("primary"),
-                relief=tk.FLAT,
-                bd=0,
-                highlightthickness=1,
-                highlightbackground=p.border,
-                highlightcolor=p.primary,
-                activestyle="none",
-            )
-        t = self.retro_theme
+        p = self.palette
         return tk.Listbox(
             master,
-            font=(self.retro_font, font_size, "bold"),
-            bg=str(t["editor_bg"]),
-            fg=str(t["ink"]),
-            selectbackground=str(t["button_bg"]),
-            selectforeground=str(t["button_fg"]),
+            font=(self.code_font, max(9, font_size)),
+            bg=p.input_bg,
+            fg=p.fg,
+            selectbackground=p.primary,
+            selectforeground=p.role_text("primary"),
             relief=tk.FLAT,
-            highlightthickness=2,
-            highlightbackground=str(t["accent"]),
+            bd=0,
+            highlightthickness=1,
+            highlightbackground=p.border,
+            highlightcolor=p.primary,
             activestyle="none",
         )
 
@@ -1642,41 +1422,28 @@ class ModalStyle:
         wrap: str = "word",
         yscrollcommand: Optional[Callable[..., Any]] = None,
     ) -> tk.Text:
-        if self.is_modern and self.palette is not None:
-            p = self.palette
-            return tk.Text(
-                master,
-                font=(self.code_font, max(9, font_size)),
-                bg=p.input_bg,
-                fg=p.fg,
-                insertbackground=p.fg,
-                selectbackground=p.primary,
-                selectforeground=p.role_text("primary"),
-                wrap=wrap,
-                bd=0,
-                highlightthickness=1,
-                highlightbackground=p.border,
-                highlightcolor=p.primary,
-                padx=12,
-                pady=10,
-                yscrollcommand=yscrollcommand,
-            )
-        t = self.retro_theme
+        p = self.palette
         return tk.Text(
             master,
-            font=(self.retro_font, font_size, "bold"),
-            bg=str(t["editor_bg"]),
-            fg=str(t["ink"]),
+            font=(self.code_font, max(9, font_size)),
+            bg=p.input_bg,
+            fg=p.fg,
+            insertbackground=p.fg,
+            selectbackground=p.primary,
+            selectforeground=p.role_text("primary"),
             wrap=wrap,
             bd=0,
-            padx=10,
-            pady=8,
+            highlightthickness=1,
+            highlightbackground=p.border,
+            highlightcolor=p.primary,
+            padx=12,
+            pady=10,
             yscrollcommand=yscrollcommand,
         )
 
 
 class PromptInputModal:
-    """Dual-style (ModernTtk or Retro C64) modal text prompt replacing `simpledialog.askstring`."""
+    """ModernTtk modal text prompt replacing `simpledialog.askstring`."""
 
     def __init__(
         self,
@@ -1704,7 +1471,7 @@ class PromptInputModal:
     def show_tk(
         self,
         parent: Any,
-        retro_theme: Dict[str, Any],
+        retro_theme: Optional[Dict[str, Any]] = None,
         callback: Optional[Callable[[Optional[str]], None]] = None,
         *,
         center_fn: Optional[Callable[[tk.Toplevel], None]] = None,
@@ -1714,26 +1481,23 @@ class PromptInputModal:
         self.dlg = dlg
         ms.configure_window(
             dlg,
-            title=self.title if not ms.is_modern else self.title.title(),
+            title=self.title.title(),
             geometry="560x240",
         )
         ms.header(
             dlg,
             modern_title=self.title.title(),
-            retro_title=f"[ {self.title.upper()} ]",
             badge=self.badge,
             badge_style="primary-subtle",
         )
         body = ms.frame(dlg, surface="bg")
-        body.pack(fill=tk.BOTH, expand=True, padx=18 if ms.is_modern else 14, pady=(0, 8))
+        body.pack(fill=tk.BOTH, expand=True, padx=18, pady=(0, 8))
 
         ms.label(
             body,
-            self.prompt if ms.is_modern else self.prompt.upper(),
+            self.prompt,
             surface="bg",
-            muted=ms.is_modern,
-            retro_fg_key="accent_bright",
-            retro_size=8,
+            muted=True,
         ).pack(fill=tk.X, pady=(0, 8))
 
         self.value_var = tk.StringVar(master=dlg, value=self.initial_value)
@@ -1744,7 +1508,7 @@ class PromptInputModal:
             width=500,
             height=36,
         )
-        self.entry_widget.pack(fill=tk.X, ipady=0 if ms.is_modern else 5)
+        self.entry_widget.pack(fill=tk.X)
 
         def _confirm(_event=None) -> None:
             val = (self.value_var.get() if self.value_var else "").strip()
@@ -1762,14 +1526,13 @@ class PromptInputModal:
                 callback(None)
 
         btn_row = ms.frame(dlg, surface="bg")
-        btn_row.pack(fill=tk.X, padx=18 if ms.is_modern else 14, pady=(6, 14))
+        btn_row.pack(fill=tk.X, padx=18, pady=(6, 14))
 
         self.ok_btn = ms.button(
             btn_row,
-            text=f"▶ {self.confirm_label.upper()} [ENTER]",
-            modern_text=self.confirm_label,
+            text=self.confirm_label,
             command=_confirm,
-            role="primary" if ms.is_modern else "success",
+            role="primary",
             icon="check",
             height=34,
         )
@@ -1777,11 +1540,10 @@ class PromptInputModal:
 
         self.cancel_btn = ms.button(
             btn_row,
-            text="CANCEL [ESC]",
-            modern_text="Cancel",
+            text="Cancel",
             command=_cancel,
-            role="secondary" if ms.is_modern else "danger",
-            variant="outline" if ms.is_modern else "filled",
+            role="secondary",
+            variant="outline",
             height=34,
         )
         self.cancel_btn.pack(side=tk.RIGHT)
@@ -1799,19 +1561,14 @@ class PromptInputModal:
 
 
 # ---------------------------------------------------------------------------
-# Dual-Style Settings Modal (Modern Mode <-> Retro Mode Switcher + Preferences)
+# ModernTtk Settings Modal (Hardware, Theme & Workspace Preferences)
 # ---------------------------------------------------------------------------
 
 class StudioSettingsModal:
-    """
-    C64U Studio Settings dialog that follows the active UI style:
-      - In **Modern Mode**: ModernTtk Cards, Pill Switchers, Switches, Checkboxes & Comboboxes.
-      - In **Retro Mode**: Classic Commodore 64 border, PETSCII/C64 pixel font & flat retro controls.
-    """
+    """C64U Studio Settings dialog styled with ModernTtk Cards, Switches & Comboboxes."""
 
     def __init__(self) -> None:
         self.dlg: Optional[tk.Toplevel] = None
-        self.mode_switcher: Any = None
         self.theme_combo: Any = None
         self.dark_light_switch: Any = None
         self.motion_switch: Any = None
@@ -1908,24 +1665,18 @@ class StudioSettingsModal:
                             pass
                     if self.c64u_test_status_lbl is not None:
                         try:
-                            if is_modern_ui(parent):
-                                pal = mtk.ThemeManager.instance().palette
-                                self.c64u_test_status_lbl.configure(
-                                    text=msg,
-                                    fg=pal.success if ok else pal.danger,
-                                )
-                                if card_hw_ref is not None and hasattr(card_hw_ref, "_sync_card_height"):
-                                    dlg.update_idletasks()
-                                    card_hw_ref._sync_card_height()
-                                    dlg.update_idletasks()
-                                    if dlg.winfo_reqheight() + 8 > dlg.winfo_height():
-                                        new_h = min(dlg.winfo_reqheight() + 8, max(480, dlg.winfo_screenheight() - 90))
-                                        dlg.geometry(f"{max(dlg.winfo_width(), 660)}x{new_h}")
-                            else:
-                                self.c64u_test_status_lbl.configure(
-                                    text=msg,
-                                    fg=str(t["success"] if ok else t["danger"]),
-                                )
+                            pal = mtk.ThemeManager.instance().palette
+                            self.c64u_test_status_lbl.configure(
+                                text=msg,
+                                fg=pal.success if ok else pal.danger,
+                            )
+                            if card_hw_ref is not None and hasattr(card_hw_ref, "_sync_card_height"):
+                                dlg.update_idletasks()
+                                card_hw_ref._sync_card_height()
+                                dlg.update_idletasks()
+                                if dlg.winfo_reqheight() + 8 > dlg.winfo_height():
+                                    new_h = min(dlg.winfo_reqheight() + 8, max(480, dlg.winfo_screenheight() - 90))
+                                    dlg.geometry(f"{max(dlg.winfo_width(), 660)}x{new_h}")
                         except tk.TclError:
                             pass
 
@@ -1939,741 +1690,258 @@ class StudioSettingsModal:
             else:
                 _worker()
 
-        if is_modern_ui(parent):
-            dlg.title("C64U Studio Settings — Hardware, Interface & Workspace")
-            p = mtk.ThemeManager.instance().palette
-            dlg.configure(bg=p.bg, highlightthickness=0)
-            root_frame = mtk.Frame(dlg, surface_role="bg", padx=16, pady=12)
-            root_frame.pack(fill=tk.BOTH, expand=True)
-
-            hdr = mtk.Frame(root_frame, surface_role="bg")
-            hdr.pack(fill=tk.X, pady=(0, 8))
-            mtk.Label(
-                hdr,
-                text="Studio Settings",
-                surface_role="bg",
-                bold=True,
-                font_size_delta=3,
-            ).pack(side=tk.LEFT)
-            self._mode_badge = StudioBadge(
-                hdr,
-                text="MODERN VIEW" if parent.ui_mode == UI_MODE_MODERN else "RETRO C64 MODE",
-                bootstyle="primary-subtle" if parent.ui_mode == UI_MODE_MODERN else "warning-subtle",
-            )
-            self._mode_badge.pack(side=tk.RIGHT)
-
-            # Card 1: C64 Ultimate Hardware Connection (IP, Port, Password & Live Test)
-            card_hw = mtk.Card(
-                root_frame,
-                title="C64 Ultimate Hardware Connection",
-                padding=10,
-            )
-            card_hw_ref = card_hw
-            card_hw.pack(fill=tk.X, pady=(0, 8))
-
-            row_host = mtk.Frame(card_hw.body, surface_role="surface")
-            row_host.pack(fill=tk.X, pady=(0, 6))
-            mtk.Label(row_host, text="IP Address / Host", surface_role="surface", bold=True).pack(
-                side=tk.LEFT, padx=(0, 10)
-            )
-            self.c64u_port_entry = StudioEntry(
-                row_host,
-                textvariable=self.c64u_port_var,
-                placeholder="80",
-                width=70,
-                height=30,
-            )
-            self.c64u_port_entry.pack(side=tk.RIGHT)
-            mtk.Label(row_host, text="Port", surface_role="surface", muted=True).pack(
-                side=tk.RIGHT, padx=(10, 6)
-            )
-            self.c64u_host_entry = StudioEntry(
-                row_host,
-                textvariable=self.c64u_host_var,
-                placeholder="192.168.1.64 or c64u.local",
-                width=270,
-                height=30,
-            )
-            self.c64u_host_entry.pack(side=tk.RIGHT)
-
-            row_pw = mtk.Frame(card_hw.body, surface_role="surface")
-            row_pw.pack(fill=tk.X, pady=(0, 6))
-            mtk.Label(row_pw, text="Network Password", surface_role="surface", bold=True).pack(
-                side=tk.LEFT, padx=(0, 10)
-            )
-            self.c64u_test_btn = StudioButton(
-                row_pw,
-                text="Test Connection",
-                icon="refresh",
-                bootstyle="info-subtle-pill",
-                height=30,
-                padx=12,
-                command=_run_c64u_test,
-            )
-            self.c64u_test_btn.pack(side=tk.RIGHT, padx=(8, 0))
-            self.c64u_password_entry = StudioPasswordEntry(
-                row_pw,
-                textvariable=self.c64u_password_var,
-                placeholder="Optional (leave blank if none)",
-                width=230,
-                height=30,
-            )
-            self.c64u_password_entry.pack(side=tk.RIGHT)
-
-            self.c64u_test_status_lbl = mtk.Label(
-                card_hw.body,
-                text=f"Target: http://{cur_host}:{cur_port}" + (" (password configured)" if cur_pw else " (no password)"),
-                surface_role="surface",
-                muted=True,
-                anchor="w",
-                justify="left",
-                wraplength=600,
-            )
-            self.c64u_test_status_lbl.pack(fill=tk.X)
-
-            # Card 2: Interface Mode (Modern vs Retro) & ModernTtk Theme
-            card_ui = mtk.Card(
-                root_frame,
-                title="Appearance & UI Mode",
-                padding=10,
-            )
-            card_ui.pack(fill=tk.X, pady=(0, 8))
-
-            row_mode = mtk.Frame(card_ui.body, surface_role="surface")
-            row_mode.pack(fill=tk.X, pady=(0, 6))
-            mtk.Label(row_mode, text="Interface Mode", surface_role="surface", bold=True).pack(side=tk.LEFT)
-
-            initial_mode_lbl = "Modern" if parent.ui_mode == UI_MODE_MODERN else "Retro"
-            self._selected_ui_mode = parent.ui_mode
-
-            def _on_mode_pick(val: str) -> None:
-                self._selected_ui_mode = UI_MODE_RETRO if val.lower() == "retro" else UI_MODE_MODERN
-                self._mode_badge.set_text(
-                    "MODERN VIEW" if self._selected_ui_mode == UI_MODE_MODERN else "RETRO C64 MODE",
-                    bootstyle="primary" if self._selected_ui_mode == UI_MODE_MODERN else "warning",
-                )
-
-            self.mode_switcher = StudioSegmentedButton(
-                row_mode,
-                values=["Modern", "Retro"],
-                default=initial_mode_lbl,
-                pill=True,
-                bootstyle="primary",
-                height=30,
-                command=_on_mode_pick,
-            )
-            self.mode_switcher.pack(side=tk.RIGHT)
-
-            row_theme = mtk.Frame(card_ui.body, surface_role="surface")
-            row_theme.pack(fill=tk.X, pady=(0, 6))
-            mtk.Label(row_theme, text="Modern Theme Palette", surface_role="surface").pack(side=tk.LEFT)
-            self._theme_var = tk.StringVar(master=dlg, value=parent.modern_theme)
-
-            def _on_theme_pick(val: str) -> None:
-                if val in MODERN_THEMES:
-                    parent.set_modern_theme(val, persist=False)
-
-            self.theme_combo = StudioCombobox(
-                row_theme,
-                values=list(MODERN_THEMES),
-                textvariable=self._theme_var,
-                width=200,
-                height=30,
-                command=_on_theme_pick,
-            )
-            self.theme_combo.pack(side=tk.RIGHT)
-
-            row_switches = mtk.Frame(card_ui.body, surface_role="surface")
-            row_switches.pack(fill=tk.X, pady=(2, 0))
-
-            self._dark_var = tk.BooleanVar(
-                master=dlg,
-                value=(mtk.ThemeManager.instance().palette.mode == "dark"),
-            )
-
-            def _on_dark_toggle() -> None:
-                target = "fluent_dark" if self._dark_var.get() else "fluent_light"
-                self._theme_var.set(target)
-                self.theme_combo.set(target, notify=False)
-                parent.set_modern_theme(target, persist=False)
-
-            self.dark_light_switch = StudioSwitch(
-                row_switches,
-                text="Dark Mode",
-                variable=self._dark_var,
-                bootstyle="primary",
-                command=_on_dark_toggle,
-            )
-            self.dark_light_switch.pack(side=tk.LEFT, padx=(0, 24))
-
-            self._motion_var = tk.BooleanVar(
-                master=dlg,
-                value=(mtk.get_motion_mode() != "none"),
-            )
-            self.motion_switch = StudioSwitch(
-                row_switches,
-                text="Smooth Animations",
-                variable=self._motion_var,
-                bootstyle="info",
-                command=lambda: mtk.set_motion_mode("smooth" if self._motion_var.get() else "none"),
-            )
-            self.motion_switch.pack(side=tk.LEFT)
-
-            # Card 3: AI & Editor Defaults
-            card_ai = mtk.Card(
-                root_frame,
-                title="AI & Editor Preferences",
-                padding=10,
-            )
-            card_ai.pack(fill=tk.X, pady=(0, 8))
-
-            row_agy = mtk.Frame(card_ai.body, surface_role="surface")
-            row_agy.pack(fill=tk.X, pady=(0, 6))
-            mtk.Label(row_agy, text="Default AI Edit Mode", surface_role="surface", bold=True).pack(side=tk.LEFT)
-            cur_exec = parent.agy_mode_var.get().strip() if hasattr(parent, "agy_mode_var") else "auto"
-            if cur_exec not in ("auto", "accept-edits", "plan"):
-                cur_exec = "auto"
-            self._selected_agy_mode = cur_exec
-
-            def _on_agy_mode_pick(val: str) -> None:
-                self._selected_agy_mode = val
-
-            self.agy_mode_switcher = StudioSegmentedButton(
-                row_agy,
-                values=["auto", "accept-edits", "plan"],
-                default=cur_exec,
-                pill=True,
-                bootstyle="info",
-                height=30,
-                command=_on_agy_mode_pick,
-            )
-            self.agy_mode_switcher.pack(side=tk.RIGHT)
-
-            row_chks = mtk.Frame(card_ai.body, surface_role="surface")
-            row_chks.pack(fill=tk.X, pady=(2, 0))
-            self.chk_auto_apply = StudioCheckbox(
-                row_chks,
-                text="Auto-Apply Code",
-                variable=parent.agy_auto_apply_var,
-                bootstyle="success",
-            )
-            self.chk_auto_apply.pack(side=tk.LEFT, padx=(0, 16))
-
-            self.chk_live_sync = StudioCheckbox(
-                row_chks,
-                text="Live CLI Sync",
-                variable=parent.agy_watch_cli_var,
-                bootstyle="primary",
-            )
-            self.chk_live_sync.pack(side=tk.LEFT, padx=(0, 16))
-
-            self.chk_editor_ctx = StudioCheckbox(
-                row_chks,
-                text="Send Editor Context",
-                variable=parent.agy_include_ctx_var,
-                bootstyle="info",
-            )
-            self.chk_editor_ctx.pack(side=tk.LEFT)
-
-            # Footer Pill Buttons (packed directly below Card 3 so there is no dead void)
-            footer = mtk.Frame(root_frame, surface_role="bg")
-            footer.pack(fill=tk.X, pady=(4, 0))
-
-            def _apply_and_close() -> None:
-                chosen_host, chosen_port, chosen_pw = _parse_c64u_inputs()
-                chosen_theme = normalize_modern_theme(self._theme_var.get())
-                chosen_mode = self._selected_ui_mode
-                chosen_agy_mode = self._selected_agy_mode
-                if hasattr(parent, "agy_mode_var"):
-                    parent.agy_mode_var.set(chosen_agy_mode)
-                if dlg.winfo_exists():
-                    dlg.destroy()
-                if hasattr(parent, "set_c64u_connection"):
-                    parent.set_c64u_connection(chosen_host, chosen_port, chosen_pw, persist=True, check_now=True)
-                parent.set_modern_theme(chosen_theme, persist=True)
-                parent.set_ui_mode(chosen_mode, persist=True)
-
-            self.apply_btn = StudioButton(
-                footer,
-                text="Apply & Save",
-                icon="check",
-                bootstyle="primary-pill",
-                height=34,
-                command=_apply_and_close,
-            )
-            self.apply_btn.pack(side=tk.RIGHT, padx=(8, 0))
-
-            self.close_btn = StudioButton(
-                footer,
-                text="Cancel",
-                bootstyle="secondary-outline-pill",
-                height=34,
-                command=dlg.destroy,
-            )
-            self.close_btn.pack(side=tk.RIGHT)
-
-            # Tighten card header spacing and sync exact canvas heights before auto-sizing
-            dlg.update_idletasks()
-            for card_widget in (card_hw, card_ui, card_ai):
-                hdr_f = getattr(card_widget, "_header_frame", None)
-                if hdr_f is not None:
-                    try:
-                        hdr_f.pack_configure(pady=(0, 6))
-                    except tk.TclError:
-                        pass
-            dlg.update_idletasks()
-            for card_widget in (card_hw, card_ui, card_ai):
-                if hasattr(card_widget, "_sync_card_height"):
-                    card_widget._sync_card_height()
-        else:
-            # Authentic Retro C64 Mode Settings Dialog
-            retro_t = getattr(parent, "_retro_theme_dict", None)
-            if callable(retro_t):
-                t = retro_t()
-            else:
-                t = {
-                    "border_idle": "#6C5EB5",
-                    "paper": "#352879",
-                    "ink": "#FFFFFF",
-                    "accent": "#70A4B2",
-                    "accent_bright": "#B8C76F",
-                    "panel_bg": "#241B58",
-                    "panel_fg": "#A8A0E8",
-                    "editor_bg": "#1A1342",
-                    "input_bg": "#1A1342",
-                    "input_fg": "#FFFFFF",
-                    "button_bg": "#50459B",
-                    "button_fg": "#FFFFFF",
-                    "button_active_bg": "#70A4B2",
-                    "button_active_fg": "#000000",
-                    "success": "#588D43",
-                    "danger": "#9F4E44",
-                    "warning": "#B8C76F",
-                    "cyan": "#70A4B2",
-                    "font_family": "Courier New",
-                }
-            font_fam = str(t["font_family"])
-            dlg.title("C64U STUDIO SETTINGS // HARDWARE, INTERFACE & WORKSPACE")
-            dlg.configure(bg=str(t["paper"]), highlightthickness=6, highlightbackground=str(t["border_idle"]))
-
-            tk.Label(
-                dlg,
-                text="[ C64U STUDIO SETTINGS — HARDWARE, INTERFACE & WORKSPACE ]",
-                font=(font_fam, 10, "bold"),
-                bg=str(t["panel_bg"]),
-                fg=str(t["accent"]),
-                pady=8,
-            ).pack(fill=tk.X, padx=14, pady=(12, 8))
-
-            # Card 1: C64 Ultimate Hardware Connection
-            card_hw = tk.Frame(
-                dlg,
-                bg=str(t["panel_bg"]),
-                padx=12,
-                pady=8,
-                highlightthickness=1,
-                highlightbackground=str(t["accent"]),
-            )
-            card_hw.pack(fill=tk.X, padx=14, pady=(0, 8))
-            tk.Label(
-                card_hw,
-                text="1. C64 ULTIMATE HARDWARE CONNECTION:",
-                font=(font_fam, 8, "bold"),
-                bg=str(t["panel_bg"]),
-                fg=str(t["accent_bright"]),
-                anchor="w",
-            ).pack(fill=tk.X, pady=(0, 6))
-
-            row_host = tk.Frame(card_hw, bg=str(t["panel_bg"]))
-            row_host.pack(fill=tk.X, pady=(0, 6))
-            tk.Label(
-                row_host,
-                text="IP / HOST:",
-                font=(font_fam, 8, "bold"),
-                bg=str(t["panel_bg"]),
-                fg=str(t["ink"]),
-            ).pack(side=tk.LEFT, padx=(0, 8))
-            self.c64u_host_entry = tk.Entry(
-                row_host,
-                textvariable=self.c64u_host_var,
-                font=(font_fam, 9, "bold"),
-                bg=str(t.get("input_bg", t["editor_bg"])),
-                fg=str(t.get("input_fg", t["ink"])),
-                insertbackground=str(t.get("input_fg", t["ink"])),
-                relief=tk.FLAT,
-                highlightthickness=1,
-                highlightbackground=str(t["accent"]),
-                width=26,
-            )
-            self.c64u_host_entry.pack(side=tk.LEFT, ipady=3, padx=(0, 12))
-
-            tk.Label(
-                row_host,
-                text="PORT:",
-                font=(font_fam, 8, "bold"),
-                bg=str(t["panel_bg"]),
-                fg=str(t["ink"]),
-            ).pack(side=tk.LEFT, padx=(0, 6))
-            self.c64u_port_entry = tk.Entry(
-                row_host,
-                textvariable=self.c64u_port_var,
-                font=(font_fam, 9, "bold"),
-                bg=str(t.get("input_bg", t["editor_bg"])),
-                fg=str(t.get("input_fg", t["ink"])),
-                insertbackground=str(t.get("input_fg", t["ink"])),
-                relief=tk.FLAT,
-                highlightthickness=1,
-                highlightbackground=str(t["accent"]),
-                width=7,
-            )
-            self.c64u_port_entry.pack(side=tk.LEFT, ipady=3)
-
-            row_pw = tk.Frame(card_hw, bg=str(t["panel_bg"]))
-            row_pw.pack(fill=tk.X, pady=(0, 6))
-            tk.Label(
-                row_pw,
-                text="PASSWORD:",
-                font=(font_fam, 8, "bold"),
-                bg=str(t["panel_bg"]),
-                fg=str(t["ink"]),
-            ).pack(side=tk.LEFT, padx=(0, 8))
-            self.c64u_password_entry = tk.Entry(
-                row_pw,
-                textvariable=self.c64u_password_var,
-                show="*",
-                font=(font_fam, 9, "bold"),
-                bg=str(t.get("input_bg", t["editor_bg"])),
-                fg=str(t.get("input_fg", t["ink"])),
-                insertbackground=str(t.get("input_fg", t["ink"])),
-                relief=tk.FLAT,
-                highlightthickness=1,
-                highlightbackground=str(t["accent"]),
-                width=20,
-            )
-            self.c64u_password_entry.pack(side=tk.LEFT, ipady=3, padx=(0, 8))
-
-            show_pw_var = tk.BooleanVar(master=dlg, value=False)
-
-            def _toggle_retro_pw() -> None:
-                self.c64u_password_entry.configure(show="" if show_pw_var.get() else "*")
-
-            tk.Checkbutton(
-                row_pw,
-                text="SHOW",
-                variable=show_pw_var,
-                command=_toggle_retro_pw,
-                font=(font_fam, 8, "bold"),
-                bg=str(t["panel_bg"]),
-                fg=str(t["ink"]),
-                selectcolor=str(t["editor_bg"]),
-                activebackground=str(t["panel_bg"]),
-                cursor="hand2",
-            ).pack(side=tk.LEFT, padx=(0, 10))
-
-            self.c64u_test_btn = tk.Button(
-                row_pw,
-                text="TEST CONNECTION",
-                command=_run_c64u_test,
-                font=(font_fam, 8, "bold"),
-                bg=str(t["button_bg"]),
-                fg=str(t["button_fg"]),
-                relief=tk.FLAT,
-                padx=10,
-                pady=4,
-                cursor="hand2",
-            )
-            self.c64u_test_btn.pack(side=tk.RIGHT)
-
-            self.c64u_test_status_lbl = tk.Label(
-                card_hw,
-                text=f"TARGET: http://{cur_host}:{cur_port}" + (" (PASSWORD SET)" if cur_pw else " (NO PASSWORD)"),
-                font=(font_fam, 8, "bold"),
-                bg=str(t["editor_bg"]),
-                fg=str(t["cyan"]),
-                anchor="w",
-                justify="left",
-                wraplength=590,
-                padx=8,
-                pady=4,
-            )
-            self.c64u_test_status_lbl.pack(fill=tk.X)
-
-            # Card 2: Appearance & UI Mode
-            card_ui = tk.Frame(
-                dlg,
-                bg=str(t["panel_bg"]),
-                padx=12,
-                pady=8,
-                highlightthickness=1,
-                highlightbackground=str(t["accent"]),
-            )
-            card_ui.pack(fill=tk.X, padx=14, pady=(0, 8))
-            tk.Label(
-                card_ui,
-                text="2. APPEARANCE & UI MODE:",
-                font=(font_fam, 8, "bold"),
-                bg=str(t["panel_bg"]),
-                fg=str(t["accent_bright"]),
-                anchor="w",
-            ).pack(fill=tk.X, pady=(0, 6))
-
-            row_mode = tk.Frame(card_ui, bg=str(t["panel_bg"]))
-            row_mode.pack(fill=tk.X, pady=(0, 6))
-            tk.Label(
-                row_mode,
-                text="INTERFACE MODE:",
-                font=(font_fam, 8, "bold"),
-                bg=str(t["panel_bg"]),
-                fg=str(t["ink"]),
-            ).pack(side=tk.LEFT, padx=(0, 10))
-
-            self._selected_ui_mode = parent.ui_mode
-            mode_var = tk.StringVar(master=dlg, value="Retro" if parent.ui_mode == UI_MODE_RETRO else "Modern")
-            mode_btns: Dict[str, tk.Button] = {}
-
-            def _sync_retro_mode_btns() -> None:
-                cur = mode_var.get()
-                for lbl, b in mode_btns.items():
-                    is_act = lbl.lower() == cur.lower()
-                    b.configure(
-                        bg=str(t["button_active_bg"]) if is_act else str(t["editor_bg"]),
-                        fg=str(t["button_active_fg"]) if is_act else str(t["ink"]),
-                    )
-
-            def _on_retro_mode_pick(val: str) -> None:
-                self._selected_ui_mode = UI_MODE_RETRO if val.lower() == "retro" else UI_MODE_MODERN
-                mode_var.set("Retro" if self._selected_ui_mode == UI_MODE_RETRO else "Modern")
-                _sync_retro_mode_btns()
-
-            for lbl in ("Modern", "Retro"):
-                rb = tk.Button(
-                    row_mode,
-                    text=f"[ {lbl.upper()} ]",
-                    command=lambda v=lbl: _on_retro_mode_pick(v),
-                    font=(font_fam, 8, "bold"),
-                    relief=tk.FLAT,
-                    padx=10,
-                    pady=4,
-                    cursor="hand2",
-                )
-                rb.pack(side=tk.LEFT, padx=(0, 6))
-                mode_btns[lbl] = rb
-            _sync_retro_mode_btns()
-            self.mode_switcher = _RetroChoiceProxy(mode_var, _on_retro_mode_pick, row_mode)
-
-            row_theme = tk.Frame(card_ui, bg=str(t["panel_bg"]))
-            row_theme.pack(fill=tk.X, pady=(0, 6))
-            tk.Label(
-                row_theme,
-                text="MODERN PALETTE:",
-                font=(font_fam, 8, "bold"),
-                bg=str(t["panel_bg"]),
-                fg=str(t["ink"]),
-            ).pack(side=tk.LEFT, padx=(0, 10))
-            self._theme_var = tk.StringVar(master=dlg, value=parent.modern_theme)
-
-            def _on_retro_theme_pick(val: str) -> None:
-                if val in MODERN_THEMES:
-                    parent.set_modern_theme(val, persist=False)
-
-            theme_menu = tk.OptionMenu(row_theme, self._theme_var, *MODERN_THEMES, command=_on_retro_theme_pick)
-            theme_menu.config(
-                font=(font_fam, 8, "bold"),
-                bg=str(t["button_bg"]),
-                fg=str(t["button_fg"]),
-                highlightthickness=1,
-                highlightbackground=str(t["accent"]),
-                relief=tk.FLAT,
-                padx=8,
-                pady=3,
-            )
-            theme_menu.pack(side=tk.LEFT)
-            self.theme_combo = _RetroChoiceProxy(self._theme_var, _on_retro_theme_pick, theme_menu)
-
-            row_sw = tk.Frame(card_ui, bg=str(t["panel_bg"]))
-            row_sw.pack(fill=tk.X, pady=(2, 0))
-            self._dark_var = tk.BooleanVar(
-                master=dlg,
-                value=(mtk.ThemeManager.instance().palette.mode == "dark") if HAS_MODERNTTK else True,
-            )
-
-            def _on_retro_dark_toggle() -> None:
-                target = "fluent_dark" if self._dark_var.get() else "fluent_light"
-                self._theme_var.set(target)
-                parent.set_modern_theme(target, persist=False)
-
-            self.dark_light_switch = tk.Checkbutton(
-                row_sw,
-                text="DARK MODE",
-                variable=self._dark_var,
-                command=_on_retro_dark_toggle,
-                font=(font_fam, 8, "bold"),
-                bg=str(t["panel_bg"]),
-                fg=str(t["ink"]),
-                selectcolor=str(t["editor_bg"]),
-                activebackground=str(t["panel_bg"]),
-                activeforeground=str(t["accent_bright"]),
-                cursor="hand2",
-            )
-            self.dark_light_switch.pack(side=tk.LEFT, padx=(0, 18))
-
-            self._motion_var = tk.BooleanVar(
-                master=dlg,
-                value=(mtk.get_motion_mode() != "none") if HAS_MODERNTTK else True,
-            )
-            self.motion_switch = tk.Checkbutton(
-                row_sw,
-                text="SMOOTH ANIMATIONS",
-                variable=self._motion_var,
-                command=(lambda: mtk.set_motion_mode("smooth" if self._motion_var.get() else "none"))
-                if HAS_MODERNTTK
-                else None,
-                font=(font_fam, 8, "bold"),
-                bg=str(t["panel_bg"]),
-                fg=str(t["ink"]),
-                selectcolor=str(t["editor_bg"]),
-                activebackground=str(t["panel_bg"]),
-                activeforeground=str(t["accent_bright"]),
-                cursor="hand2",
-            )
-            self.motion_switch.pack(side=tk.LEFT)
-
-            # Card 3: AI & Editor Preferences
-            card_ai = tk.Frame(
-                dlg,
-                bg=str(t["panel_bg"]),
-                padx=12,
-                pady=8,
-                highlightthickness=1,
-                highlightbackground=str(t["accent"]),
-            )
-            card_ai.pack(fill=tk.X, padx=14, pady=(0, 10))
-            tk.Label(
-                card_ai,
-                text="3. AI & EDITOR PREFERENCES:",
-                font=(font_fam, 8, "bold"),
-                bg=str(t["panel_bg"]),
-                fg=str(t["accent_bright"]),
-                anchor="w",
-            ).pack(fill=tk.X, pady=(0, 6))
-
-            row_agy = tk.Frame(card_ai, bg=str(t["panel_bg"]))
-            row_agy.pack(fill=tk.X, pady=(0, 6))
-            tk.Label(
-                row_agy,
-                text="DEFAULT AI EDIT MODE:",
-                font=(font_fam, 8, "bold"),
-                bg=str(t["panel_bg"]),
-                fg=str(t["ink"]),
-            ).pack(side=tk.LEFT, padx=(0, 10))
-            cur_exec = parent.agy_mode_var.get().strip() if hasattr(parent, "agy_mode_var") else "auto"
-            if cur_exec not in ("auto", "accept-edits", "plan"):
-                cur_exec = "auto"
-            self._selected_agy_mode = cur_exec
-            agy_mode_var = tk.StringVar(master=dlg, value=cur_exec)
-
-            def _on_retro_agy_pick(val: str) -> None:
-                self._selected_agy_mode = val
-
-            agy_menu = tk.OptionMenu(row_agy, agy_mode_var, "auto", "accept-edits", "plan", command=_on_retro_agy_pick)
-            agy_menu.config(
-                font=(font_fam, 8, "bold"),
-                bg=str(t["button_bg"]),
-                fg=str(t["button_fg"]),
-                highlightthickness=1,
-                highlightbackground=str(t["accent"]),
-                relief=tk.FLAT,
-                padx=8,
-                pady=3,
-            )
-            agy_menu.pack(side=tk.LEFT)
-            self.agy_mode_switcher = _RetroChoiceProxy(agy_mode_var, _on_retro_agy_pick, agy_menu)
-
-            row_chks = tk.Frame(card_ai, bg=str(t["panel_bg"]))
-            row_chks.pack(fill=tk.X, pady=(2, 0))
-            self.chk_auto_apply = tk.Checkbutton(
-                row_chks,
-                text="AUTO-APPLY",
-                variable=parent.agy_auto_apply_var,
-                font=(font_fam, 8, "bold"),
-                bg=str(t["panel_bg"]),
-                fg=str(t["ink"]),
-                selectcolor=str(t["editor_bg"]),
-                activebackground=str(t["panel_bg"]),
-                cursor="hand2",
-            )
-            self.chk_auto_apply.pack(side=tk.LEFT, padx=(0, 14))
-
-            self.chk_live_sync = tk.Checkbutton(
-                row_chks,
-                text="LIVE CLI SYNC",
-                variable=parent.agy_watch_cli_var,
-                font=(font_fam, 8, "bold"),
-                bg=str(t["panel_bg"]),
-                fg=str(t["ink"]),
-                selectcolor=str(t["editor_bg"]),
-                activebackground=str(t["panel_bg"]),
-                cursor="hand2",
-            )
-            self.chk_live_sync.pack(side=tk.LEFT, padx=(0, 14))
-
-            self.chk_editor_ctx = tk.Checkbutton(
-                row_chks,
-                text="SEND EDITOR CTX",
-                variable=parent.agy_include_ctx_var,
-                font=(font_fam, 8, "bold"),
-                bg=str(t["panel_bg"]),
-                fg=str(t["ink"]),
-                selectcolor=str(t["editor_bg"]),
-                activebackground=str(t["panel_bg"]),
-                cursor="hand2",
-            )
-            self.chk_editor_ctx.pack(side=tk.LEFT)
-
-            footer = tk.Frame(dlg, bg=str(t["paper"]))
-            footer.pack(fill=tk.X, padx=14, pady=(2, 10))
-
-            def _apply_and_close_retro() -> None:
-                chosen_host, chosen_port, chosen_pw = _parse_c64u_inputs()
-                chosen_theme = normalize_modern_theme(self._theme_var.get())
-                chosen_mode = self._selected_ui_mode
-                chosen_agy_mode = self._selected_agy_mode
-                if hasattr(parent, "agy_mode_var"):
-                    parent.agy_mode_var.set(chosen_agy_mode)
-                if dlg.winfo_exists():
-                    dlg.destroy()
-                if hasattr(parent, "set_c64u_connection"):
-                    parent.set_c64u_connection(chosen_host, chosen_port, chosen_pw, persist=True, check_now=True)
-                parent.set_modern_theme(chosen_theme, persist=True)
-                parent.set_ui_mode(chosen_mode, persist=True)
-
-            self.apply_btn = tk.Button(
-                footer,
-                text="✔ APPLY & SAVE",
-                command=_apply_and_close_retro,
-                font=(font_fam, 9, "bold"),
-                bg=str(t["success"]),
-                fg="#000000",
-                relief=tk.FLAT,
-                padx=14,
-                pady=6,
-                cursor="hand2",
-            )
-            self.apply_btn.pack(side=tk.RIGHT, padx=(8, 0))
-
-            self.close_btn = tk.Button(
-                footer,
-                text="✖ CANCEL (ESC)",
-                command=dlg.destroy,
-                font=(font_fam, 9, "bold"),
-                bg=str(t["danger"]),
-                fg="#FFFFFF",
-                relief=tk.FLAT,
-                padx=14,
-                pady=6,
-                cursor="hand2",
-            )
-            self.close_btn.pack(side=tk.RIGHT)
+        dlg.title("C64U Studio Settings — Hardware, Theme & Workspace")
+        p = mtk.ThemeManager.instance().palette
+        dlg.configure(bg=p.bg, highlightthickness=0)
+        root_frame = mtk.Frame(dlg, surface_role="bg", padx=16, pady=12)
+        root_frame.pack(fill=tk.BOTH, expand=True)
+
+        hdr = mtk.Frame(root_frame, surface_role="bg")
+        hdr.pack(fill=tk.X, pady=(0, 8))
+        mtk.Label(
+            hdr,
+            text="Studio Settings",
+            surface_role="bg",
+            bold=True,
+            font_size_delta=3,
+        ).pack(side=tk.LEFT)
+
+        # Card 1: C64 Ultimate Hardware Connection (IP, Port, Password & Live Test)
+        card_hw = mtk.Card(
+            root_frame,
+            title="C64 Ultimate Hardware Connection",
+            padding=10,
+        )
+        card_hw_ref = card_hw
+        card_hw.pack(fill=tk.X, pady=(0, 8))
+
+        row_host = mtk.Frame(card_hw.body, surface_role="surface")
+        row_host.pack(fill=tk.X, pady=(0, 6))
+        mtk.Label(row_host, text="IP Address / Host", surface_role="surface", bold=True).pack(
+            side=tk.LEFT, padx=(0, 10)
+        )
+        self.c64u_port_entry = StudioEntry(
+            row_host,
+            textvariable=self.c64u_port_var,
+            placeholder="80",
+            width=70,
+            height=30,
+        )
+        self.c64u_port_entry.pack(side=tk.RIGHT)
+        mtk.Label(row_host, text="Port", surface_role="surface", muted=True).pack(
+            side=tk.RIGHT, padx=(10, 6)
+        )
+        self.c64u_host_entry = StudioEntry(
+            row_host,
+            textvariable=self.c64u_host_var,
+            placeholder="192.168.1.64 or c64u.local",
+            width=270,
+            height=30,
+        )
+        self.c64u_host_entry.pack(side=tk.RIGHT)
+
+        row_pw = mtk.Frame(card_hw.body, surface_role="surface")
+        row_pw.pack(fill=tk.X, pady=(0, 6))
+        mtk.Label(row_pw, text="Network Password", surface_role="surface", bold=True).pack(
+            side=tk.LEFT, padx=(0, 10)
+        )
+        self.c64u_test_btn = StudioButton(
+            row_pw,
+            text="Test Connection",
+            icon="refresh",
+            bootstyle="info-subtle-pill",
+            height=30,
+            padx=12,
+            command=_run_c64u_test,
+        )
+        self.c64u_test_btn.pack(side=tk.RIGHT, padx=(8, 0))
+        self.c64u_password_entry = StudioPasswordEntry(
+            row_pw,
+            textvariable=self.c64u_password_var,
+            placeholder="Optional (leave blank if none)",
+            width=230,
+            height=30,
+        )
+        self.c64u_password_entry.pack(side=tk.RIGHT)
+
+        self.c64u_test_status_lbl = mtk.Label(
+            card_hw.body,
+            text=f"Target: http://{cur_host}:{cur_port}" + (" (password configured)" if cur_pw else " (no password)"),
+            surface_role="surface",
+            muted=True,
+            anchor="w",
+            justify="left",
+            wraplength=600,
+        )
+        self.c64u_test_status_lbl.pack(fill=tk.X)
+
+        # Card 2: Appearance & Theme Palette
+        card_ui = mtk.Card(
+            root_frame,
+            title="Appearance & Theme",
+            padding=10,
+        )
+        card_ui.pack(fill=tk.X, pady=(0, 8))
+
+        row_theme = mtk.Frame(card_ui.body, surface_role="surface")
+        row_theme.pack(fill=tk.X, pady=(0, 6))
+        mtk.Label(row_theme, text="Theme Palette", surface_role="surface", bold=True).pack(side=tk.LEFT)
+        self._theme_var = tk.StringVar(master=dlg, value=parent.modern_theme)
+
+        def _on_theme_pick(val: str) -> None:
+            if val in MODERN_THEMES:
+                parent.set_modern_theme(val, persist=False)
+
+        self.theme_combo = StudioCombobox(
+            row_theme,
+            values=list(MODERN_THEMES),
+            textvariable=self._theme_var,
+            width=200,
+            height=30,
+            command=_on_theme_pick,
+        )
+        self.theme_combo.pack(side=tk.RIGHT)
+
+        row_switches = mtk.Frame(card_ui.body, surface_role="surface")
+        row_switches.pack(fill=tk.X, pady=(2, 0))
+
+        self._dark_var = tk.BooleanVar(
+            master=dlg,
+            value=(mtk.ThemeManager.instance().palette.mode == "dark"),
+        )
+
+        def _on_dark_toggle() -> None:
+            target = "fluent_dark" if self._dark_var.get() else "fluent_light"
+            self._theme_var.set(target)
+            self.theme_combo.set(target, notify=False)
+            parent.set_modern_theme(target, persist=False)
+
+        self.dark_light_switch = StudioSwitch(
+            row_switches,
+            text="Dark Mode",
+            variable=self._dark_var,
+            bootstyle="primary",
+            command=_on_dark_toggle,
+        )
+        self.dark_light_switch.pack(side=tk.LEFT, padx=(0, 24))
+
+        self._motion_var = tk.BooleanVar(
+            master=dlg,
+            value=(mtk.get_motion_mode() != "none"),
+        )
+        self.motion_switch = StudioSwitch(
+            row_switches,
+            text="Smooth Animations",
+            variable=self._motion_var,
+            bootstyle="info",
+            command=lambda: mtk.set_motion_mode("smooth" if self._motion_var.get() else "none"),
+        )
+        self.motion_switch.pack(side=tk.LEFT)
+
+        # Card 3: AI & Editor Defaults
+        card_ai = mtk.Card(
+            root_frame,
+            title="AI & Editor Preferences",
+            padding=10,
+        )
+        card_ai.pack(fill=tk.X, pady=(0, 8))
+
+        row_agy = mtk.Frame(card_ai.body, surface_role="surface")
+        row_agy.pack(fill=tk.X, pady=(0, 6))
+        mtk.Label(row_agy, text="Default AI Edit Mode", surface_role="surface", bold=True).pack(side=tk.LEFT)
+        cur_exec = parent.agy_mode_var.get().strip() if hasattr(parent, "agy_mode_var") else "auto"
+        if cur_exec not in ("auto", "accept-edits", "plan"):
+            cur_exec = "auto"
+        self._selected_agy_mode = cur_exec
+
+        def _on_agy_mode_pick(val: str) -> None:
+            self._selected_agy_mode = val
+
+        self.agy_mode_switcher = StudioSegmentedButton(
+            row_agy,
+            values=["auto", "accept-edits", "plan"],
+            default=cur_exec,
+            pill=True,
+            bootstyle="info",
+            height=30,
+            command=_on_agy_mode_pick,
+        )
+        self.agy_mode_switcher.pack(side=tk.RIGHT)
+
+        row_chks = mtk.Frame(card_ai.body, surface_role="surface")
+        row_chks.pack(fill=tk.X, pady=(2, 0))
+        self.chk_auto_apply = StudioCheckbox(
+            row_chks,
+            text="Auto-Apply Code",
+            variable=parent.agy_auto_apply_var,
+            bootstyle="success",
+        )
+        self.chk_auto_apply.pack(side=tk.LEFT, padx=(0, 16))
+
+        self.chk_live_sync = StudioCheckbox(
+            row_chks,
+            text="Live CLI Sync",
+            variable=parent.agy_watch_cli_var,
+            bootstyle="primary",
+        )
+        self.chk_live_sync.pack(side=tk.LEFT, padx=(0, 16))
+
+        self.chk_editor_ctx = StudioCheckbox(
+            row_chks,
+            text="Send Editor Context",
+            variable=parent.agy_include_ctx_var,
+            bootstyle="info",
+        )
+        self.chk_editor_ctx.pack(side=tk.LEFT)
+
+        # Footer Pill Buttons
+        footer = mtk.Frame(root_frame, surface_role="bg")
+        footer.pack(fill=tk.X, pady=(4, 0))
+
+        def _apply_and_close() -> None:
+            chosen_host, chosen_port, chosen_pw = _parse_c64u_inputs()
+            chosen_theme = normalize_modern_theme(self._theme_var.get())
+            chosen_agy_mode = self._selected_agy_mode
+            if hasattr(parent, "agy_mode_var"):
+                parent.agy_mode_var.set(chosen_agy_mode)
+            if dlg.winfo_exists():
+                dlg.destroy()
+            if hasattr(parent, "set_c64u_connection"):
+                parent.set_c64u_connection(chosen_host, chosen_port, chosen_pw, persist=True, check_now=True)
+            parent.set_modern_theme(chosen_theme, persist=True)
+
+        self.apply_btn = StudioButton(
+            footer,
+            text="Apply & Save",
+            icon="check",
+            bootstyle="primary-pill",
+            height=34,
+            command=_apply_and_close,
+        )
+        self.apply_btn.pack(side=tk.RIGHT, padx=(8, 0))
+
+        self.close_btn = StudioButton(
+            footer,
+            text="Cancel",
+            bootstyle="secondary-outline-pill",
+            height=34,
+            command=dlg.destroy,
+        )
+        self.close_btn.pack(side=tk.RIGHT)
+
+        # Tighten card header spacing and sync exact canvas heights before auto-sizing
+        dlg.update_idletasks()
+        for card_widget in (card_hw, card_ui, card_ai):
+            hdr_f = getattr(card_widget, "_header_frame", None)
+            if hdr_f is not None:
+                try:
+                    hdr_f.pack_configure(pady=(0, 6))
+                except tk.TclError:
+                    pass
+        dlg.update_idletasks()
+        for card_widget in (card_hw, card_ui, card_ai):
+            if hasattr(card_widget, "_sync_card_height"):
+                card_widget._sync_card_height()
 
         dlg.update_idletasks()
         scr_w = max(640, dlg.winfo_screenwidth())

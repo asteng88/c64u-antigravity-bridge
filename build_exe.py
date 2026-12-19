@@ -68,6 +68,7 @@ HIDDEN_IMPORTS = [
     "PIL._tkinter_finder",
     "PIL._imagingtk",
     "PIL.ImageDraw",
+    "PIL.ImageEnhance",
     "PIL.ImageFont",
     "PIL.ImageFilter",
     "PIL.ImageGrab",

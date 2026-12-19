@@ -161,7 +161,7 @@ ADOPTIUM_JRE17_WIN64_URL = (
 OSCAR64_RELEASES_API = "https://api.github.com/repos/drmortalwombat/oscar64/releases/latest"
 C64_STUDIO_GITHUB_REPO = os.getenv("C64_STUDIO_GITHUB_REPO", "asteng88/c64u-studio")
 VERSION_STAMP_FILE = ".c64_studio_version"
-APP_VERSION = "0.3.1"
+APP_VERSION = "0.3.3"
 
 
 def _parse_version(version_str: str) -> Tuple[int, ...]:

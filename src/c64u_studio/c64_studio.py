@@ -101,7 +101,6 @@ from .modern_ui import (
     StudioSettingsModal,
     StudioSwitch,
     UI_MODE_MODERN,
-    UI_MODE_RETRO,
     apply_modern_theme,
     mtk,
     normalize_modern_theme,
@@ -160,7 +159,6 @@ from .sid_decompiler import SidDecompileError, decompile_sid_file
 from .tap import save_prg_to_tap
 from .themes import (
     FONT_CREDITS_TEXT,
-    THEMES,
     get_asset_path,
     register_embedded_fonts,
 )
@@ -469,8 +467,7 @@ class CopyrightCautionModal:
         self.message = f"Target: {self.target_name}\n\n{self.CAUTION_TEXT}"
 
     def show_tk(self, parent: "C64PythonToAsmApp", callback: Callable[[bool], None]) -> tk.Toplevel:
-        t = THEMES[parent.current_theme]
-        ms = ModalStyle(parent, t)
+        ms = ModalStyle(parent)
         dlg = tk.Toplevel(parent.root)
         self.dlg = dlg
         ms.configure_window(
@@ -490,31 +487,17 @@ class CopyrightCautionModal:
             retro_size=11,
         )
 
-        if ms.is_modern:
-            card, body = ms.card(dlg, padding=14)
-            card.pack(fill=tk.BOTH, expand=True, padx=18, pady=(0, 10))
-            msg_lbl = ms.label(
-                body,
-                self.message,
-                surface="surface",
-                justify=tk.LEFT,
-                anchor="w",
-                wraplength=680,
-            )
-            msg_lbl.pack(fill=tk.BOTH, expand=True)
-        else:
-            msg_lbl = ms.label(
-                dlg,
-                self.message,
-                surface="bg",
-                retro_fg_key="accent_bright",
-                retro_size=9,
-                justify=tk.LEFT,
-                anchor="w",
-                padx=12,
-                pady=8,
-            )
-            msg_lbl.pack(fill=tk.BOTH, expand=True, padx=14)
+        card, body = ms.card(dlg, padding=14)
+        card.pack(fill=tk.BOTH, expand=True, padx=18, pady=(0, 10))
+        msg_lbl = ms.label(
+            body,
+            self.message,
+            surface="surface",
+            justify=tk.LEFT,
+            anchor="w",
+            wraplength=680,
+        )
+        msg_lbl.pack(fill=tk.BOTH, expand=True)
 
         btn_row = ms.frame(dlg, surface="bg")
         btn_row.pack(fill=tk.X, padx=18, pady=14)
@@ -578,8 +561,7 @@ class DiskSelectModal:
         self.prg_entries = [e for e in disk.entries if e.is_prg]
 
     def show_tk(self, parent: "C64PythonToAsmApp", callback: Callable[[Optional[D64Entry]], None]) -> tk.Toplevel:
-        t = THEMES[parent.current_theme]
-        ms = ModalStyle(parent, t)
+        ms = ModalStyle(parent)
         dlg = tk.Toplevel(parent.root)
         self.dlg = dlg
         ms.configure_window(
@@ -698,8 +680,7 @@ class DecompileScopeModal:
         Calls `callback(scope, stage_index)` where `scope` is `"main"`, `"loader"`, `"both"`,
         `"stage"` (with `stage_index`), or `None` if cancelled.
         """
-        t = THEMES[parent.current_theme]
-        ms = ModalStyle(parent, t)
+        ms = ModalStyle(parent)
         dlg = tk.Toplevel(parent.root)
         self.dlg = dlg
         ms.configure_window(
@@ -871,8 +852,7 @@ class KickAssUpdateModal:
         self.status = status
 
     def show_tk(self, parent: "C64PythonToAsmApp", callback: Optional[Callable[[bool], None]] = None) -> tk.Toplevel:
-        t = THEMES[parent.current_theme]
-        ms = ModalStyle(parent, t)
+        ms = ModalStyle(parent)
         dlg = tk.Toplevel(parent.root)
         self.dlg = dlg
         ms.configure_window(
@@ -919,31 +899,17 @@ class KickAssUpdateModal:
             f"{prompt_line}"
         )
 
-        if ms.is_modern:
-            card, body = ms.card(dlg, padding=14)
-            card.pack(fill=tk.BOTH, expand=True, padx=18, pady=(0, 10))
-            info_lbl = ms.label(
-                body,
-                body_text,
-                surface="surface",
-                justify=tk.LEFT,
-                anchor="w",
-                wraplength=720,
-            )
-            info_lbl.pack(fill=tk.BOTH, expand=True)
-        else:
-            info_lbl = ms.label(
-                dlg,
-                body_text,
-                surface="bg",
-                retro_fg_key="ink",
-                retro_size=9,
-                justify=tk.LEFT,
-                anchor="w",
-                padx=12,
-                pady=8,
-            )
-            info_lbl.pack(fill=tk.BOTH, expand=True, padx=14)
+        card, body = ms.card(dlg, padding=14)
+        card.pack(fill=tk.BOTH, expand=True, padx=18, pady=(0, 10))
+        info_lbl = ms.label(
+            body,
+            body_text,
+            surface="surface",
+            justify=tk.LEFT,
+            anchor="w",
+            wraplength=720,
+        )
+        info_lbl.pack(fill=tk.BOTH, expand=True)
         self.info_lbl = info_lbl
 
         btn_row = ms.frame(dlg, surface="bg")
@@ -1102,8 +1068,7 @@ class AgySetupModal:
         return "  |  ".join(parts)
 
     def show_tk(self, parent: "C64StudioApp", callback: Optional[Callable[[AgyStatus], None]] = None) -> tk.Toplevel:
-        t = THEMES[parent.current_theme]
-        ms = ModalStyle(parent, t)
+        ms = ModalStyle(parent)
         dlg = tk.Toplevel(parent.root)
         self.dlg = dlg
         ms.configure_window(
@@ -1117,14 +1082,9 @@ class AgySetupModal:
 
         def _header_text() -> str:
             disp = provider_display_name(self.provider)
-            if ms.is_modern:
-                if self.status.installed:
-                    return f"{disp} ({self.provider}) — Setup & MCP Wizard"
-                return f"{disp} ({self.provider}) — Setup Walkthrough"
-            disp_upper = disp.upper()
             if self.status.installed:
-                return f"[ ✓ {disp_upper} (`{self.provider}`) CONNECTED — SETUP & MCP WIZARD ]"
-            return f"[ ! {disp_upper} (`{self.provider}`) SETUP WALKTHROUGH ! ]"
+                return f"{disp} ({self.provider}) — Setup & MCP Wizard"
+            return f"{disp} ({self.provider}) — Setup Walkthrough"
 
         pad_x = 18 if ms.is_modern else 14
         hdr_lbl = ms.header(
@@ -1170,31 +1130,17 @@ class AgySetupModal:
         provider_summary_lbl.pack(side=tk.RIGHT)
         self.provider_summary_lbl = provider_summary_lbl
 
-        if ms.is_modern:
-            walk_outer, walk_body = ms.card(dlg, padding=12)
-            walk_outer.pack(fill=tk.BOTH, expand=True, padx=pad_x, pady=(0, 8))
-            info_lbl = ms.label(
-                walk_body,
-                self._build_walkthrough_text(),
-                surface="surface",
-                justify=tk.LEFT,
-                anchor="w",
-                wraplength=880,
-            )
-            info_lbl.pack(fill=tk.BOTH, expand=True)
-        else:
-            info_lbl = ms.label(
-                dlg,
-                self._build_walkthrough_text(),
-                surface="bg",
-                retro_fg_key="accent_bright",
-                retro_size=8,
-                justify=tk.LEFT,
-                anchor="w",
-                padx=12,
-                pady=8,
-            )
-            info_lbl.pack(fill=tk.BOTH, expand=True, padx=14)
+        walk_outer, walk_body = ms.card(dlg, padding=12)
+        walk_outer.pack(fill=tk.BOTH, expand=True, padx=pad_x, pady=(0, 8))
+        info_lbl = ms.label(
+            walk_body,
+            self._build_walkthrough_text(),
+            surface="surface",
+            justify=tk.LEFT,
+            anchor="w",
+            wraplength=880,
+        )
+        info_lbl.pack(fill=tk.BOTH, expand=True)
         self.info_lbl = info_lbl
 
         status_bar = ms.label(
@@ -1346,27 +1292,12 @@ class AgySetupModal:
             if not dlg.winfo_exists():
                 return
             tag = provider_short_tag(self.provider)
-            if not ms.is_modern:
-                dlg.configure(
-                    highlightbackground=str(t["success"]) if self.status.installed else str(t["warning"])
-                )
-                hdr_lbl.configure(
-                    text=_header_text(),
-                    fg=str(t["success"]) if self.status.installed else str(t["warning"]),
-                )
-            else:
-                hdr_lbl.configure(text=_header_text())
+            hdr_lbl.configure(text=_header_text())
             provider_summary_lbl.configure(text=self._format_provider_summary())
             info_lbl.configure(text=self._build_walkthrough_text())
             status_bar.configure(text=msg or self.status.status_message)
             btn_install.configure(
-                text=(
-                    f"UPDATE {tag} CLI" if self.status.installed else f"AUTO-INSTALL {tag} CLI"
-                )
-                if ms.is_modern
-                else (
-                    f"↻ UPDATE {tag} CLI" if self.status.installed else f"⬇ AUTO-INSTALL {tag} CLI"
-                )
+                text=f"UPDATE {tag} CLI" if self.status.installed else f"AUTO-INSTALL {tag} CLI"
             )
             _rebuild_modal_models(self.status.models)
 
@@ -1624,8 +1555,7 @@ class OpenFileModal:
         self.filter_buttons: dict[str, tk.Button] = {}
 
     def show_tk(self, parent: "C64PythonToAsmApp", callback: Callable[[Optional[Path]], None]) -> tk.Toplevel:
-        t = THEMES[parent.current_theme]
-        ms = ModalStyle(parent, t)
+        ms = ModalStyle(parent)
         dlg = tk.Toplevel(parent.root)
         self.dlg = dlg
         ms.configure_window(
@@ -1707,15 +1637,9 @@ class OpenFileModal:
         def _sync_filter_styles() -> None:
             for fkey, fbtn in self.filter_buttons.items():
                 is_act = fkey == self.active_type_filter
-                if ms.is_modern:
-                    ms.set_choice_selected(
-                        fbtn, is_act, active_role="primary", inactive_style="secondary-subtle", pill=True
-                    )
-                else:
-                    fbtn.configure(
-                        bg=str(t["button_active_bg"]) if is_act else str(t["button_bg"]),
-                        fg=str(t["button_active_fg"]) if is_act else str(t["button_fg"]),
-                    )
+                ms.set_choice_selected(
+                    fbtn, is_act, active_role="primary", inactive_style="secondary-subtle", pill=True
+                )
 
         def populate(folder: Path):
             if not folder.exists() or not folder.is_dir():
@@ -1934,8 +1858,7 @@ class NewFileModal:
         parent: "C64StudioApp",
         callback: Optional[Callable[[Optional[str]], None]] = None,
     ) -> tk.Toplevel:
-        t = THEMES[parent.current_theme]
-        ms = ModalStyle(parent, t)
+        ms = ModalStyle(parent)
         dlg = tk.Toplevel(parent.root)
         self.dlg = dlg
         ms.configure_window(
@@ -2071,8 +1994,7 @@ class CompileErrorFixModal:
         parent: "C64StudioApp",
         callback: Optional[Callable[[bool], None]] = None,
     ) -> tk.Toplevel:
-        t = THEMES[parent.current_theme]
-        ms = ModalStyle(parent, t)
+        ms = ModalStyle(parent)
         dlg = tk.Toplevel(parent.root)
         self.dlg = dlg
         ms.configure_window(
@@ -2121,11 +2043,7 @@ class CompileErrorFixModal:
         )
         self.prompt_lbl.pack(fill=tk.X, padx=pad_x, pady=(0, 6))
 
-        err_wrap = (
-            ms.frame(dlg, surface="bg")
-            if ms.is_modern
-            else tk.Frame(dlg, bg=str(t["editor_bg"]), highlightthickness=1, highlightbackground=str(t["accent"]))
-        )
+        err_wrap = ms.frame(dlg, surface="bg")
         err_wrap.pack(fill=tk.BOTH, expand=True, padx=pad_x, pady=4)
 
         sb = ms.scrollbar(err_wrap)
@@ -2230,8 +2148,7 @@ class GameAssetGenModal:
         self.kind_buttons: dict[str, tk.Button] = {}
 
     def show_tk(self, parent: "C64StudioApp") -> tk.Toplevel:
-        t = THEMES[parent.current_theme]
-        ms = ModalStyle(parent, t)
+        ms = ModalStyle(parent)
         dlg = tk.Toplevel(parent.root)
         self.dlg = dlg
         ms.configure_window(
@@ -2523,8 +2440,7 @@ class BuildOutputModal:
         self.dlg: Optional[tk.Toplevel] = None
 
     def show_tk(self, parent: "C64StudioApp") -> tk.Toplevel:
-        t = THEMES[parent.current_theme]
-        ms = ModalStyle(parent, t)
+        ms = ModalStyle(parent)
         dlg = tk.Toplevel(parent.root)
         self.dlg = dlg
         ms.configure_window(
@@ -2747,8 +2663,7 @@ class UnsavedChangesModal:
         self.dlg: Optional[tk.Toplevel] = None
 
     def show_tk(self, parent: "C64StudioApp", callback: Callable[[str], None]) -> tk.Toplevel:
-        t = THEMES[parent.current_theme]
-        ms = ModalStyle(parent, t)
+        ms = ModalStyle(parent)
         dlg = tk.Toplevel(parent.root)
         self.dlg = dlg
 
@@ -2921,6 +2836,7 @@ class C64StudioApp:
         KeyBindingDef("shift+f7", "compile_crt", "Export CRT"),
         KeyBindingDef("shift+f8", "quit", "Quit"),
         KeyBindingDef("shift+f9", "compile_d64", "Compile D64"),
+        KeyBindingDef("shift+f9", "open_load_screen_studio", "Load Screen Studio"),
         KeyBindingDef("shift+f10", "open_sprite_studio", "Sprite Studio"),
         KeyBindingDef("shift+f11", "validation_report", "Validation Report"),
         KeyBindingDef("shift+f12", "focus_agy_prompt", "Antigravity AI"),
@@ -3059,9 +2975,7 @@ class C64StudioApp:
         self.file_tab_close_buttons: dict[str, tk.Button] = {}
 
         self.current_theme = "Commodore 64"
-        self.ui_mode: str = normalize_ui_mode(
-            kwargs.get("ui_mode") or self._studio_settings.get("ui_mode") or DEFAULT_UI_MODE
-        )
+        self.ui_mode: str = UI_MODE_MODERN
         self.modern_theme: str = normalize_modern_theme(
             kwargs.get("modern_theme") or self._studio_settings.get("modern_theme") or DEFAULT_MODERN_THEME
         )
@@ -3084,16 +2998,12 @@ class C64StudioApp:
         self._modern_status_bar = None
         self._modern_busy_badge = None
         self._modern_mode_chip = None
-        self._ui_mode_pill = None
         self._last_file_tab_sig = None
         self._last_asm_gutter_lines = 0
         self._last_py_gutter_lines = 0
         self._last_label_entries = None
         self._last_agy_tick_sec = -1
         self._last_prompt_lbl_text = ""
-        self.border_canvas = None
-        self.divider_canvas = None
-        self.deck_canvas = None
         self.build_format_var = tk.StringVar(master=self.root, value="prg")
         self._suppress_auto_package: bool = False
         self.last_asm: str = ""
@@ -3184,7 +3094,7 @@ class C64StudioApp:
         self._tick_animation()
 
     # -----------------------------------------------------------------------
-    # UI Construction (ModernTtk Modern Mode [Default] + Classic Retro Mode)
+    # UI Construction (ModernTtk Desktop IDE)
     # -----------------------------------------------------------------------
 
     def _build_menu_spec(self) -> list[tuple[int, str, str, str, str, list[tuple[str, str, Callable[[], None]]]]]:
@@ -3270,6 +3180,7 @@ class C64StudioApp:
                     ("btn-gd-made-for-u", "MADE FOR U   [NEW]", self.action_new_made_for_u_game),
                     ("btn-gd-ai-gen", "CREATE AI SPRITE/GAME", self.action_open_game_generator_dialog),
                     ("btn-sprite-studio", "SPRITE STUDIO[⇧F10]", self.action_open_sprite_studio),
+                    ("btn-load-screen-studio", "LOAD SCREEN  [⇧F9]", self.action_open_load_screen_studio),
                     ("btn-find-sprites", "FIND GAME SPRITES ", self.action_find_game_sprites),
                     ("btn-gd-sprites", "CREATE SPRITE BANK", lambda: self.action_new_definition("sprites")),
                     ("btn-gd-tileset", "CREATE TILES + MAP", lambda: self.action_new_definition("tileset")),
@@ -3323,20 +3234,13 @@ class C64StudioApp:
         self._modern_status_bar = None
         self._modern_busy_badge = None
         self._modern_mode_chip = None
-        self._ui_mode_pill = None
         self._last_file_tab_sig = None
         self._last_asm_gutter_lines = 0
         self._last_py_gutter_lines = 0
         self._last_label_entries = None
         self._last_agy_tick_sec = -1
         self._last_prompt_lbl_text = ""
-        self.border_canvas = None
-        self.divider_canvas = None
-        self.deck_canvas = None
-        if self.ui_mode == UI_MODE_MODERN and HAS_MODERNTTK:
-            self._build_modern_ui()
-        else:
-            self._build_retro_ui()
+        self._build_modern_ui()
 
     def _build_modern_ui(self) -> None:
         """
@@ -3474,13 +3378,6 @@ class C64StudioApp:
             padx=8,
             command=lambda: self.toggle_menu_category("all"),
         )
-        self._ui_mode_pill = StudioBadge(
-            self.top_bar,
-            text="MODERN",
-            bootstyle="primary-subtle",
-            height=20,
-            padx=8,
-        )
 
         # Hairline divider below top bar
         self._modern_top_sep = tk.Frame(self.studio_frame, height=1)
@@ -3495,6 +3392,11 @@ class C64StudioApp:
         def _on_sidebar_select(key: str) -> None:
             if key == "action-sprites":
                 self.action_open_sprite_studio()
+                if self._modern_sidebar is not None:
+                    self._modern_sidebar.select(self._active_tab, notify=False)
+                return
+            if key == "action-load-screen":
+                self.action_open_load_screen_studio()
                 if self._modern_sidebar is not None:
                     self._modern_sidebar.select(self._active_tab, notify=False)
                 return
@@ -3531,6 +3433,7 @@ class C64StudioApp:
         self._modern_sidebar.add_item("tab-symbols", "Symbols", icon="bug")
         self._modern_sidebar.add_section("Tools")
         self._modern_sidebar.add_item("action-sprites", "Sprite Studio", icon="layers")
+        self._modern_sidebar.add_item("action-load-screen", "Load Screen", icon="monitor")
         self._modern_sidebar.add_item("action-palette", "Commands", icon="search")
         self._modern_sidebar.add_item("action-settings", "Settings", icon="settings")
 
@@ -3784,13 +3687,7 @@ class C64StudioApp:
                 self.menu_buttons[item_id] = b
                 self.menu_columns[cat_key].append(item_id)
 
-        # Register quick mode & theme switch commands in Command Palette too
-        self._modern_command_palette.register(
-            "Switch to Retro C64 Mode",
-            lambda: self.set_ui_mode(UI_MODE_RETRO, persist=True),
-            category="View",
-            icon="monitor",
-        )
+        # Register quick theme switch command in Command Palette
         self._modern_command_palette.register(
             "Toggle Dark / Light Modern Theme",
             lambda: self.set_modern_theme(
@@ -4924,1320 +4821,6 @@ class C64StudioApp:
 
         self.switch_tab("tab-asm")
 
-    def _build_retro_ui(self) -> None:
-        # Outer VIC-II Border Canvas (Light Blue #70A4B2 in idle, Raster Bars during load/DMA)
-        self.border_canvas = tk.Canvas(self.root, highlightthickness=0, bd=0)
-        self.border_canvas.pack(fill=tk.BOTH, expand=True)
-
-        # Inner CRT Screen Frame (Dark Blue #352879)
-        self.screen_frame = tk.Frame(self.border_canvas, bd=0, highlightthickness=2)
-        self.screen_window_id = self.border_canvas.create_window(
-            18, 18, anchor="nw", window=self.screen_frame
-        )
-        self.border_canvas.bind("<Configure>", self._on_border_resize)
-
-        # Main Studio Container inside screen_frame
-        self.studio_frame = tk.Frame(self.screen_frame, bd=0)
-        self.studio_frame.pack(fill=tk.BOTH, expand=True)
-
-        # 1. Clean Top Header Bar: C64 Badge + Studio Title + Language Selector + Live Status + Themes
-        self.top_bar = tk.Frame(self.studio_frame)
-        self.top_bar.pack(fill=tk.X, padx=14, pady=(10, 4))
-
-        self.c64_logo_lbl = tk.Label(self.top_bar, bd=0)
-        self.c64_logo_lbl.pack(side=tk.LEFT, padx=(0, 10))
-
-        self.header_right = tk.Frame(self.top_bar)
-        self.header_right.pack(side=tk.RIGHT)
-
-        self.banner_label = tk.Label(self.top_bar, text="", justify=tk.LEFT, anchor="w")
-        self.banner_label.pack(side=tk.LEFT, fill=tk.X, expand=True)
-
-        self.lang_buttons: dict[str, tk.Button] = {}
-        for lang_code, lang_lbl in (
-            ("asm", "ASM"),
-            ("c", "C"),
-            ("py", "PY"),
-        ):
-            lb = tk.Button(
-                self.header_right,
-                text=lang_lbl,
-                command=lambda lc=lang_code: self.action_select_language(lc),
-                relief=tk.FLAT,
-                padx=7,
-                pady=4,
-                cursor="hand2",
-            )
-            lb.pack(side=tk.LEFT, padx=2)
-            self.lang_buttons[lang_code] = lb
-
-        self.btn_lang_basic = tk.Button(
-            self.header_right,
-            text="BAS",
-            command=lambda: self.action_select_language("basic"),
-            relief=tk.FLAT,
-            padx=7,
-            pady=4,
-            cursor="hand2",
-        )
-        self.btn_lang_basic.pack(side=tk.LEFT, padx=2)
-
-        self.btn_lang_sid = tk.Button(
-            self.header_right,
-            text="SID",
-            command=lambda: self.action_select_language("sid"),
-            relief=tk.FLAT,
-            padx=7,
-            pady=4,
-            cursor="hand2",
-        )
-        self.btn_lang_sid.pack(side=tk.LEFT, padx=2)
-
-        self.bridge_status_lbl = tk.Button(
-            self.header_right,
-            text="● C64U: CHECK",
-            command=self.action_refresh_connection,
-            relief=tk.FLAT,
-            padx=8,
-            pady=4,
-            cursor="hand2",
-        )
-        self.bridge_status_lbl.pack(side=tk.LEFT, padx=(8, 2))
-
-        self.btn_agy_status = tk.Button(
-            self.header_right,
-            text="● AGY: CHECK",
-            command=self.action_open_agy_setup,
-            relief=tk.FLAT,
-            padx=8,
-            pady=4,
-            cursor="hand2",
-        )
-        self.btn_agy_status.pack(side=tk.LEFT, padx=2)
-
-        # Kept constructed for backwards compatibility (primary ASM toggle sits on the workspace bar)
-        self.btn_asm_focus = tk.Button(
-            self.header_right,
-            text="SHOW ASM (^E)",
-            command=self.action_toggle_asm_focus,
-            relief=tk.FLAT,
-            padx=6,
-            pady=4,
-            cursor="hand2",
-        )
-
-        self.btn_settings = tk.Button(
-            self.header_right,
-            text="SETTINGS",
-            command=self.action_open_settings,
-            relief=tk.FLAT,
-            padx=6,
-            pady=4,
-            cursor="hand2",
-        )
-        self.btn_settings.pack(side=tk.LEFT, padx=(6, 0))
-
-        self.btn_fullscreen = tk.Button(
-            self.header_right,
-            text="[F11]",
-            command=self.action_toggle_fullscreen,
-            relief=tk.FLAT,
-            padx=6,
-            pady=4,
-            cursor="hand2",
-        )
-        self.btn_fullscreen.pack(side=tk.LEFT, padx=(4, 0))
-
-        # 2. Crisp C64 Rainbow Color Divider Strip
-        self.divider_canvas = tk.Canvas(self.studio_frame, height=5, highlightthickness=0, bd=0)
-        self.divider_canvas.pack(fill=tk.X, padx=14, pady=(2, 6))
-
-        # 3. Sleek Single-Row Menu & Quick-Action Ribbon + Collapsible Menu Drawer
-        self.command_ribbon = tk.Frame(self.studio_frame, padx=6, pady=4, highlightthickness=1)
-        self.command_ribbon.pack(fill=tk.X, padx=14, pady=(0, 6))
-
-        # Pack right-side 1-click actions FIRST so they never clip at high DPI
-        self.ribbon_right = tk.Frame(self.command_ribbon)
-        self.ribbon_right.pack(side=tk.RIGHT)
-
-        self.ribbon_left = tk.Frame(self.command_ribbon)
-        self.ribbon_left.pack(side=tk.LEFT)
-
-        # Collapsible Menu Drawer (hidden by default so the code editor stays spacious!)
-        self.menu_bar = tk.Frame(self.studio_frame, padx=8, pady=6, highlightthickness=1)
-
-        self.menu_drawer_hdr = tk.Frame(self.menu_bar)
-        self.menu_drawer_title = tk.Label(self.menu_drawer_hdr, text="", anchor="w")
-        self.menu_drawer_title.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        self.btn_close_menu = tk.Button(
-            self.menu_drawer_hdr,
-            text="X CLOSE [ESC]",
-            command=self.close_menu_drawer,
-            relief=tk.FLAT,
-            padx=8,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_close_menu.pack(side=tk.RIGHT)
-
-        self.menu_cols_wrap = tk.Frame(self.menu_bar)
-        self.menu_cols_wrap.pack(fill=tk.X, expand=True)
-
-        self.menu_buttons: dict[str, tk.Button] = {}
-        self.menu_columns: dict[str, list[str]] = {
-            "file": [],
-            "build": [],
-            "device": [],
-            "gamedev": [],
-            "help": [],
-        }
-
-        self._menu_cat_titles: dict[str, str] = {
-            "file": "10 FILE: NEW & LOAD",
-            "build": "20 COMPILE & TEST",
-            "device": "30 SEND TO C64U",
-            "gamedev": "40 GAME GENERATION",
-            "help": "50 HELP & AI",
-        }
-
-        menu_spec = self._build_menu_spec()
-
-        self.col_frames: dict[str, tk.Frame] = {}
-        self.col_headers: dict[str, tk.Button] = {}
-        self._col_hdr_base_labels: dict[str, str] = {}
-        self._col_cat_by_hdr: dict[str, str] = {}
-        self._col_id_by_cat: dict[str, str] = {}
-        self._col_hdr_inside: dict[str, tk.Label] = {}
-
-        for _col_idx, cat_key, col_id, hdr_id, hdr_title, items in menu_spec:
-            self._col_hdr_base_labels[hdr_id] = hdr_title
-            self._col_cat_by_hdr[hdr_id] = cat_key
-            self._col_id_by_cat[cat_key] = col_id
-
-            # Sleek top-ribbon menu category trigger
-            hdr_btn = tk.Button(
-                self.ribbon_left,
-                text=f"{hdr_title}+",
-                command=lambda ck=cat_key: self.toggle_menu_category(ck),
-                relief=tk.FLAT,
-                padx=4,
-                pady=3,
-                cursor="hand2",
-            )
-            hdr_btn.pack(side=tk.LEFT, padx=(0, 2))
-            self.col_headers[hdr_id] = hdr_btn
-            self.menu_buttons[hdr_id] = hdr_btn
-
-            # Drawer column frame
-            col_f = tk.Frame(self.menu_cols_wrap, padx=4, pady=4, highlightthickness=1)
-            self.col_frames[col_id] = col_f
-
-            col_lbl = tk.Label(col_f, text=self._menu_cat_titles[cat_key], anchor="w", padx=4, pady=2)
-            self._col_hdr_inside[col_id] = col_lbl
-
-            for item_id, item_text, item_cmd in items:
-                b = tk.Button(
-                    col_f,
-                    text=item_text,
-                    command=lambda cid=item_id, fn=item_cmd: self._invoke_menu_btn(cid, fn),
-                    relief=tk.FLAT,
-                    anchor="w",
-                    padx=8,
-                    pady=3,
-                    cursor="hand2",
-                )
-                b.bind("<FocusIn>", lambda _e, cid=item_id: self._on_btn_focus(cid))
-                self.menu_buttons[item_id] = b
-                self.menu_columns[cat_key].append(item_id)
-
-        self.btn_toggle_deck = tk.Button(
-            self.ribbon_left,
-            text="F10",
-            command=lambda: self.toggle_menu_category("all"),
-            relief=tk.FLAT,
-            padx=4,
-            pady=3,
-            cursor="hand2",
-        )
-        self.btn_toggle_deck.pack(side=tk.LEFT, padx=(2, 0))
-
-        # Everyday 1-Click IDE Flow Actions on Right of Ribbon (New -> Load -> Output -> Compile -> Send to C64U)
-        self.quick_ribbon_buttons: list[tk.Button] = []
-        for q_id, q_txt, q_cmd, is_run in (
-            ("new", "NEW", self.action_new_file_dialog, False),
-            ("load", "LOAD", self.action_open_file, False),
-            ("save", "SAVE", self.action_save_file, False),
-            ("github", "GITHUB", self.action_open_github_sync, False),
-            ("format", "OUT: .PRG", self.action_open_build_options, False),
-            ("compile", "BUILD [F7]", self.action_build, False),
-            ("send", "▶ SEND C64U [F5]", self.action_send_to_c64u, True),
-        ):
-            qb = tk.Button(
-                self.ribbon_right,
-                text=q_txt,
-                command=q_cmd,
-                relief=tk.FLAT,
-                padx=5,
-                pady=3,
-                cursor="hand2",
-            )
-            qb.pack(side=tk.LEFT, padx=(2, 0))
-            if q_id == "new":
-                self.btn_quick_new = qb
-            if q_id == "format":
-                self.btn_build_format = qb
-                qb.bind("<Button-3>", lambda _e: self.cycle_build_format())
-            elif is_run:
-                self.btn_quick_run = qb
-            else:
-                self.quick_ribbon_buttons.append(qb)
-
-        # 4. Unified Single-Screen Workspace (Spacious, Border-Clean Layout)
-        self.workspace_frame = tk.Frame(self.studio_frame)
-        self.workspace_frame.pack(fill=tk.BOTH, expand=True, padx=14, pady=(0, 4))
-        self.workspace_frame.columnconfigure(0, weight=1)
-        self.workspace_frame.rowconfigure(0, weight=1)
-
-        self.right_pane = tk.Frame(self.workspace_frame, highlightthickness=0, padx=0, pady=0)
-        self.right_pane.grid(row=0, column=0, sticky="nsew")
-        self.left_pane = self.right_pane  # Backwards-compatible alias for single-pane workspace
-
-        # Tab Selector Strip + Single-Screen ASM Toggle
-        self.tab_bar = tk.Frame(self.right_pane)
-        self.tab_bar.pack(fill=tk.X, pady=(0, 4))
-
-        self.tab_buttons: dict[str, tk.Button] = {}
-        for tab_id, tab_title in (
-            ("tab-asm", "1:EDITOR"),
-            ("tab-log", "2:LOG"),
-            ("tab-ast", "3:AST"),
-            ("tab-hw", "4:C64U"),
-            ("tab-agy", "5:AGY AI"),
-            ("tab-symbols", "6:SYMBOLS"),
-        ):
-            tb = tk.Button(
-                self.tab_bar,
-                text=tab_title,
-                command=lambda tid=tab_id: self.switch_tab(tid),
-                relief=tk.FLAT,
-                padx=10,
-                pady=4,
-                cursor="hand2",
-            )
-            tb.pack(side=tk.LEFT, padx=(0, 4))
-            self.tab_buttons[tab_id] = tb
-
-        self.btn_show_asm = tk.Button(
-            self.tab_bar,
-            text="SHOW ASM [^E]",
-            command=self.action_toggle_asm_focus,
-            relief=tk.FLAT,
-            padx=10,
-            pady=4,
-            cursor="hand2",
-        )
-        self.btn_show_asm.pack(side=tk.RIGHT, padx=(8, 0))
-
-        self.mode_badge_lbl = tk.Label(
-            self.tab_bar,
-            text="NOTHING LOADED",
-            anchor="e",
-        )
-        self.mode_badge_lbl.pack(side=tk.RIGHT, padx=6)
-
-        # Tab Stack Container
-        self.tab_stack = tk.Frame(self.right_pane)
-        self.tab_stack.pack(fill=tk.BOTH, expand=True)
-
-        # --- TAB 1: UNIFIED SINGLE-SCREEN CODE EDITOR (PYTHON / C / DEF + TOGGLEABLE 6502 ASM) ---
-        self.pane_asm = tk.Frame(self.tab_stack)
-
-        # Live Antigravity CLI Activity Strip (visible only while AGY is actively generating)
-        self.agy_live_bar = tk.Frame(self.pane_asm, padx=10, pady=4, highlightthickness=1)
-        self.agy_live_lbl = tk.Label(
-            self.agy_live_bar,
-            text="▶ ANTIGRAVITY AI READY",
-            anchor="w",
-        )
-        self.agy_live_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        self.btn_agy_live_log = tk.Button(
-            self.agy_live_bar,
-            text="5:AI CONSOLE",
-            command=lambda: self.switch_tab("tab-agy"),
-            relief=tk.FLAT,
-            padx=8,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_agy_live_log.pack(side=tk.RIGHT, padx=(8, 0))
-
-        # Open File Tabs Strip (keeps multiple files open simultaneously with `*` unsaved indicator)
-        self.file_tab_bar = tk.Frame(self.pane_asm, padx=6, pady=3, highlightthickness=1)
-        self.file_tabs_right = tk.Frame(self.file_tab_bar)
-        self.file_tabs_right.pack(side=tk.RIGHT)
-        self.btn_save_all_tabs = tk.Button(
-            self.file_tabs_right,
-            text="SAVE ALL *",
-            command=self.action_save_all_files,
-            relief=tk.FLAT,
-            padx=7,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_tab_open = tk.Button(
-            self.file_tabs_right,
-            text="+ LOAD [F3]",
-            command=self.action_open_file,
-            relief=tk.FLAT,
-            padx=7,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_tab_open.pack(side=tk.RIGHT, padx=(4, 0))
-        self.file_tabs_inner = tk.Frame(self.file_tab_bar)
-        self.file_tabs_inner.pack(side=tk.LEFT, fill=tk.X, expand=True)
-
-        # Unified Active Editor Context Header Bar
-        self.left_hdr_bar = tk.Frame(self.pane_asm, padx=8, pady=4, highlightthickness=1)
-        self.left_hdr_bar.pack(fill=tk.X, pady=(0, 0))
-
-        self.btn_py_to_asm = tk.Button(
-            self.left_hdr_bar,
-            text="PY → ASM [F6]",
-            command=self._on_left_build_clicked,
-            relief=tk.FLAT,
-            padx=8,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_py_to_asm.pack(side=tk.RIGHT, padx=(6, 0))
-
-        self.btn_new_sid_hdr = tk.Button(
-            self.left_hdr_bar,
-            text="+ .SID",
-            command=self.action_new_sid_template,
-            relief=tk.FLAT,
-            padx=6,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_new_sid_hdr.pack(side=tk.RIGHT, padx=2)
-
-        self.btn_new_asm_hdr = tk.Button(
-            self.left_hdr_bar,
-            text="+ .ASM",
-            command=self.action_new_asm_template,
-            relief=tk.FLAT,
-            padx=6,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_new_asm_hdr.pack(side=tk.RIGHT, padx=2)
-
-        self.btn_new_py = tk.Button(
-            self.left_hdr_bar,
-            text="+ .PY",
-            command=self.action_new_py_template,
-            relief=tk.FLAT,
-            padx=6,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_new_py.pack(side=tk.RIGHT, padx=2)
-
-        self.btn_new_basic_hdr = tk.Button(
-            self.left_hdr_bar,
-            text="+ .BAS",
-            command=self.action_new_basic_template,
-            relief=tk.FLAT,
-            padx=6,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_new_basic_hdr.pack(side=tk.RIGHT, padx=2)
-
-        self.btn_new_c = tk.Button(
-            self.left_hdr_bar,
-            text="+ .C",
-            command=self.action_new_c_template,
-            relief=tk.FLAT,
-            padx=6,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_new_c.pack(side=tk.RIGHT, padx=2)
-
-        self.left_title_lbl = tk.Label(
-            self.left_hdr_bar,
-            text="PYTHON SOURCE (MOS 6502 DIALECT)",
-            anchor="w",
-        )
-        self.left_title_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True)
-
-        # Mutually-Exclusive Editor Stack (shows ONE comfortable editor at 100% width)
-        self.editor_stack = tk.Frame(self.pane_asm)
-        self.editor_stack.pack(fill=tk.BOTH, expand=True)
-
-        self.find_var = tk.StringVar()
-
-        # --- VIEW A: Full-Screen Source Editor (Python / C / BASIC / Game Dev Definitions) ---
-        self.source_view_frame = tk.Frame(self.editor_stack, highlightthickness=1)
-
-        self.py_toolbar = tk.Frame(self.source_view_frame, padx=8, pady=4)
-        self.py_toolbar.pack(fill=tk.X)
-
-        self.py_cursor_lbl = tk.Label(
-            self.py_toolbar,
-            text="LN 1/1, COL 1",
-            anchor="e",
-        )
-        self.py_cursor_lbl.pack(side=tk.RIGHT, padx=4)
-
-        self.btn_py_comment = tk.Button(
-            self.py_toolbar,
-            text="# CMT [^/]",
-            command=self.action_toggle_source_comment,
-            relief=tk.FLAT,
-            padx=8,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_py_comment.pack(side=tk.LEFT, padx=(0, 10))
-
-        self.py_find_lbl = tk.Label(self.py_toolbar, text="FIND:")
-        self.py_find_lbl.pack(side=tk.LEFT, padx=(0, 6))
-
-        self.py_find_entry = tk.Entry(
-            self.py_toolbar,
-            textvariable=self.find_var,
-            width=14,
-            relief=tk.FLAT,
-            highlightthickness=1,
-        )
-        self.py_find_entry.pack(side=tk.LEFT, padx=(0, 4), ipady=2)
-        self.py_find_entry.bind("<Return>", self._on_find_or_goto)
-
-        self.btn_py_find_go = tk.Button(
-            self.py_toolbar,
-            text="GO",
-            command=self._on_find_or_goto,
-            relief=tk.FLAT,
-            padx=8,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_py_find_go.pack(side=tk.LEFT, padx=(0, 6))
-
-        # Contextual BASIC V2 / pBASIC toolbar buttons (packed automatically in BASIC mode)
-        self.btn_pbasic_conv = tk.Button(
-            self.py_toolbar,
-            text="pBAS→V2",
-            command=self.action_convert_pbasic_to_basic,
-            relief=tk.FLAT,
-            padx=7,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_basic_renum = tk.Button(
-            self.py_toolbar,
-            text="RENUM",
-            command=self.action_renumber_basic,
-            relief=tk.FLAT,
-            padx=7,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_basic_petscii = tk.Button(
-            self.py_toolbar,
-            text="{PETSCII}",
-            command=self.action_open_petscii_picker,
-            relief=tk.FLAT,
-            padx=7,
-            pady=2,
-            cursor="hand2",
-        )
-
-        self.py_editor_container = tk.Frame(self.source_view_frame, highlightthickness=0)
-        self.py_editor_container.pack(fill=tk.BOTH, expand=True)
-
-        self.py_gutter = tk.Text(
-            self.py_editor_container,
-            width=5,
-            padx=6,
-            pady=8,
-            spacing1=2,
-            spacing3=2,
-            takefocus=0,
-            bd=0,
-            highlightthickness=0,
-            state="disabled",
-            wrap="none",
-        )
-        self.py_gutter.pack(side=tk.LEFT, fill=tk.Y)
-
-        self.py_scroll = tk.Scrollbar(self.py_editor_container)
-        self.py_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-
-        self.py_text = tk.Text(
-            self.py_editor_container,
-            wrap="none",
-            undo=True,
-            maxundo=50,
-            bd=0,
-            padx=12,
-            pady=8,
-            spacing1=2,
-            spacing3=2,
-            highlightthickness=0,
-            blockcursor=True,
-            insertontime=530,
-            insertofftime=530,
-        )
-        self.py_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self.py_text.config(yscrollcommand=self._on_py_scroll)
-        self.py_scroll.config(command=self._yview_py_both)
-        self.py_text.bind("<KeyRelease>", self._on_py_changed)
-        self.py_text.bind("<<Modified>>", self._on_py_modified_event)
-        self.py_text.bind("<ButtonRelease-1>", self._on_py_cursor_move)
-        self.py_text.bind("<Control-slash>", lambda _e: self.action_toggle_source_comment())
-
-        # --- VIEW B: Full-Screen 6502 Assembly Editor & Toggled ASM Inspector ---
-        self.asm_view_frame = tk.Frame(self.editor_stack, highlightthickness=1)
-
-        self.asm_toolbar = tk.Frame(self.asm_view_frame, padx=8, pady=4)
-        self.asm_toolbar.pack(fill=tk.X)
-
-        self.btn_toggle_labels = tk.Button(
-            self.asm_toolbar,
-            text="LABELS: ON",
-            command=self.action_toggle_asm_labels,
-            relief=tk.FLAT,
-            padx=8,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_toggle_labels.pack(side=tk.RIGHT, padx=(8, 0))
-
-        self.asm_cursor_lbl = tk.Label(
-            self.asm_toolbar,
-            text="LN 1/1, COL 1",
-            anchor="e",
-        )
-        self.asm_cursor_lbl.pack(side=tk.RIGHT, padx=4)
-
-        self.btn_back_to_source = tk.Button(
-            self.asm_toolbar,
-            text="← EDITOR [^E]",
-            command=self.action_toggle_asm_focus,
-            relief=tk.FLAT,
-            padx=8,
-            pady=2,
-            cursor="hand2",
-        )
-
-        self.btn_promote_asm = tk.Button(
-            self.asm_toolbar,
-            text="USE AS .ASM",
-            command=self.action_promote_to_asm,
-            relief=tk.FLAT,
-            padx=8,
-            pady=2,
-            cursor="hand2",
-        )
-
-        self.btn_asm_comment = tk.Button(
-            self.asm_toolbar,
-            text="// CMT [^/]",
-            command=self.action_toggle_asm_comment,
-            relief=tk.FLAT,
-            padx=8,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_asm_comment.pack(side=tk.LEFT, padx=(0, 8))
-
-        self.find_lbl = tk.Label(self.asm_toolbar, text="FIND:")
-        self.find_lbl.pack(side=tk.LEFT, padx=(0, 6))
-
-        self.find_entry = tk.Entry(
-            self.asm_toolbar,
-            textvariable=self.find_var,
-            width=14,
-            relief=tk.FLAT,
-            highlightthickness=1,
-        )
-        self.find_entry.pack(side=tk.LEFT, padx=(0, 4), ipady=2)
-        self.find_entry.bind("<Return>", self._on_find_or_goto)
-
-        self.btn_find_go = tk.Button(
-            self.asm_toolbar,
-            text="GO",
-            command=self._on_find_or_goto,
-            relief=tk.FLAT,
-            padx=8,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_find_go.pack(side=tk.LEFT, padx=(0, 6))
-
-        self.btn_asm_debug = tk.Button(
-            self.asm_toolbar,
-            text="DEBUG [F9]",
-            command=self.action_open_debugger,
-            relief=tk.FLAT,
-            padx=7,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_asm_debug.pack(side=tk.LEFT, padx=(0, 4))
-
-        self.btn_asm_branches = tk.Button(
-            self.asm_toolbar,
-            text="BRANCHES",
-            command=self.action_open_branch_viewer,
-            relief=tk.FLAT,
-            padx=7,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_asm_branches.pack(side=tk.LEFT, padx=(0, 4))
-
-        self.btn_asm_advisor = tk.Button(
-            self.asm_toolbar,
-            text="OPTIMIZE",
-            command=self.action_open_asm_advisor,
-            relief=tk.FLAT,
-            padx=7,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_asm_advisor.pack(side=tk.LEFT)
-
-        self.asm_body_frame = tk.Frame(self.asm_view_frame)
-        self.asm_body_frame.pack(fill=tk.BOTH, expand=True)
-
-        # Collapsible 6502 Label & Subroutine Jump Sidebar inside the ASM View
-        self.label_nav_frame = tk.Frame(self.asm_body_frame, highlightthickness=1)
-        self.label_nav_frame.pack(side=tk.RIGHT, fill=tk.Y)
-
-        self.label_nav_hdr = tk.Label(
-            self.label_nav_frame,
-            text="6502 LABELS (JUMP):",
-            anchor="w",
-        )
-        self.label_nav_hdr.pack(fill=tk.X)
-
-        self.nav_list_wrap = tk.Frame(self.label_nav_frame)
-        self.nav_list_wrap.pack(fill=tk.BOTH, expand=True)
-
-        self.label_listbox = tk.Listbox(
-            self.nav_list_wrap,
-            width=21,
-            height=18,
-            relief=tk.FLAT,
-            highlightthickness=0,
-            activestyle="none",
-        )
-        self.label_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(4, 0), pady=4)
-        self.label_listbox.bind("<<ListboxSelect>>", self._on_label_nav_selected)
-
-        self.label_scroll = tk.Scrollbar(self.nav_list_wrap, command=self.label_listbox.yview)
-        self.label_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-        self.label_listbox.config(yscrollcommand=self.label_scroll.set)
-        self._label_line_map: list[int] = []
-
-        # Full-Height 6502 ASM Editor with Line Number Gutter
-        self.asm_editor_container = tk.Frame(self.asm_body_frame, highlightthickness=0)
-        self.asm_editor_container.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-
-        self.asm_gutter = tk.Text(
-            self.asm_editor_container,
-            width=5,
-            padx=6,
-            pady=8,
-            spacing1=2,
-            spacing3=2,
-            takefocus=0,
-            bd=0,
-            highlightthickness=0,
-            state="disabled",
-            wrap="none",
-        )
-        self.asm_gutter.pack(side=tk.LEFT, fill=tk.Y)
-
-        self.asm_scroll = tk.Scrollbar(self.asm_editor_container)
-        self.asm_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-
-        self.asm_text = tk.Text(
-            self.asm_editor_container,
-            wrap="none",
-            undo=True,
-            maxundo=50,
-            bd=0,
-            padx=12,
-            pady=8,
-            spacing1=2,
-            spacing3=2,
-            highlightthickness=0,
-            blockcursor=True,
-            insertontime=530,
-            insertofftime=530,
-        )
-        self.asm_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self.asm_text.config(yscrollcommand=self._on_asm_scroll)
-        self.asm_scroll.config(command=self._yview_asm_both)
-        self.asm_text.bind("<KeyRelease>", self._on_asm_changed)
-        self.asm_text.bind("<<Modified>>", self._on_asm_modified_event)
-        self.asm_text.bind("<ButtonRelease-1>", self._on_asm_cursor_move)
-        self.asm_text.bind("<Control-slash>", lambda _e: self.action_toggle_asm_comment())
-        self.asm_text.bind("<Return>", self._on_asm_return_autoindent)
-
-        # --- TAB 2: BUILD & DMA LOG ---
-        self.pane_log = tk.Frame(self.tab_stack)
-        self.log_bar = tk.Frame(self.pane_log, padx=8, pady=4, highlightthickness=1)
-        self.log_bar.pack(fill=tk.X)
-
-        self.log_title_lbl = tk.Label(self.log_bar, text="COMPILER, TRANSPILER & DMA TELEMETRY LOG", anchor="w")
-        self.log_title_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True)
-
-        self.btn_clear_log = tk.Button(
-            self.log_bar,
-            text="CLEAR LOG",
-            command=self._clear_build_log,
-            relief=tk.FLAT,
-            padx=8,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_clear_log.pack(side=tk.RIGHT)
-
-        log_wrap = tk.Frame(self.pane_log, highlightthickness=1)
-        log_wrap.pack(fill=tk.BOTH, expand=True)
-        self.log_wrap = log_wrap
-
-        self.log_scroll = tk.Scrollbar(log_wrap)
-        self.log_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-
-        self.log_text = tk.Text(
-            log_wrap,
-            wrap="word",
-            bd=0,
-            padx=12,
-            pady=8,
-            spacing1=2,
-            spacing3=2,
-            highlightthickness=0,
-        )
-        self.log_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self.log_text.config(yscrollcommand=self.log_scroll.set)
-        self.log_scroll.config(command=self.log_text.yview)
-
-        # --- TAB 3: AST & SYMBOLS ---
-        self.pane_ast = tk.Frame(self.tab_stack)
-        ast_wrap = tk.Frame(self.pane_ast, highlightthickness=1)
-        ast_wrap.pack(fill=tk.BOTH, expand=True)
-        self.ast_wrap = ast_wrap
-
-        self.ast_scroll = tk.Scrollbar(ast_wrap)
-        self.ast_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-
-        self.ast_listbox = tk.Listbox(
-            ast_wrap,
-            bd=0,
-            highlightthickness=0,
-            activestyle="none",
-        )
-        self.ast_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=8, pady=6)
-        self.ast_listbox.config(yscrollcommand=self.ast_scroll.set)
-        self.ast_scroll.config(command=self.ast_listbox.yview)
-
-        # --- TAB 4: C64U HARDWARE & MEMORY CONSOLE ---
-        self.pane_hw = tk.Frame(self.tab_stack, padx=2, pady=4)
-
-        self.hw_card_actions = tk.Frame(self.pane_hw, padx=14, pady=10, highlightthickness=1)
-        self.hw_card_actions.pack(fill=tk.X, pady=(0, 10))
-
-        self.hw_lbl_title = tk.Label(
-            self.hw_card_actions,
-            text="ULTIMATE 64 / C64U DMA & 6510 CPU CONTROLS",
-            anchor="w",
-        )
-        self.hw_lbl_title.pack(fill=tk.X, pady=(0, 8))
-
-        self.hw_btn_row1 = tk.Frame(self.hw_card_actions)
-        self.hw_btn_row1.pack(fill=tk.X, pady=2)
-        self.hw_buttons: dict[str, tk.Button] = {}
-        for bid, btxt, bcmd in (
-            ("hw-run-prg", "▶ DMA RUN PRG", self.action_run_c64u),
-            ("hw-load-prg", "DMA LOAD PRG", self.action_load_prg_only),
-            ("hw-reset", "SOFT RESET [F8]", self.action_reset_c64u),
-            ("hw-reboot", "COLD REBOOT", self.action_reboot_c64u),
-            ("hw-pause", "PAUSE 6510", self.action_pause_cpu),
-            ("hw-resume", "▶ RESUME 6510", self.action_resume_cpu),
-        ):
-            b = tk.Button(
-                self.hw_btn_row1,
-                text=btxt,
-                command=bcmd,
-                relief=tk.FLAT,
-                padx=10,
-                pady=5,
-                cursor="hand2",
-            )
-            b.pack(side=tk.LEFT, padx=(0, 8))
-            self.hw_buttons[bid] = b
-
-        self.hw_card_mem = tk.Frame(self.pane_hw, padx=14, pady=10, highlightthickness=1)
-        self.hw_card_mem.pack(fill=tk.X, pady=(0, 10))
-
-        self.hw_lbl_mem = tk.Label(
-            self.hw_card_mem,
-            text="DIRECT MEMORY PEEK / POKE & LIVE HARDWARE TELEMETRY",
-            anchor="w",
-        )
-        self.hw_lbl_mem.pack(fill=tk.X, pady=(0, 8))
-
-        self.poke_row = tk.Frame(self.hw_card_mem)
-        self.poke_row.pack(fill=tk.X, pady=(2, 6))
-
-        self.lbl_addr = tk.Label(self.poke_row, text="ADDR:")
-        self.lbl_addr.pack(side=tk.LEFT, padx=(0, 6))
-        self.inp_addr_var = tk.StringVar(value="$D020")
-        self.inp_addr_entry = tk.Entry(
-            self.poke_row, textvariable=self.inp_addr_var, width=10, relief=tk.FLAT, highlightthickness=1
-        )
-        self.inp_addr_entry.pack(side=tk.LEFT, padx=(0, 14), ipady=4)
-
-        self.lbl_val = tk.Label(self.poke_row, text="VAL:")
-        self.lbl_val.pack(side=tk.LEFT, padx=(0, 6))
-        self.inp_val_var = tk.StringVar(value="$01")
-        self.inp_val_entry = tk.Entry(
-            self.poke_row, textvariable=self.inp_val_var, width=8, relief=tk.FLAT, highlightthickness=1
-        )
-        self.inp_val_entry.pack(side=tk.LEFT, padx=(0, 14), ipady=4)
-
-        for bid, btxt, bcmd in (
-            ("hw-poke", "POKE MEMORY", self._handle_hw_poke),
-            ("hw-peek", "PEEK MEMORY", self._handle_hw_peek),
-        ):
-            b = tk.Button(self.poke_row, text=btxt, command=bcmd, relief=tk.FLAT, padx=10, pady=4, cursor="hand2")
-            b.pack(side=tk.LEFT, padx=(0, 8))
-            self.hw_buttons[bid] = b
-
-        self.hw_diag_row = tk.Frame(self.hw_card_mem)
-        self.hw_diag_row.pack(fill=tk.X, pady=(4, 2))
-        for bid, btxt, bcmd in (
-            ("hw-dump", "INSPECT SCREEN ($0400) [⇧F6]", self.action_dump_screen),
-            ("hw-validate", "VALIDATION REPORT [⇧F11]", self.action_validation_report),
-            ("hw-ping", "PING C64U STUDIO [F4]", self.action_refresh_connection),
-        ):
-            b = tk.Button(self.hw_diag_row, text=btxt, command=bcmd, relief=tk.FLAT, padx=10, pady=4, cursor="hand2")
-            b.pack(side=tk.LEFT, padx=(0, 8))
-            self.hw_buttons[bid] = b
-
-        self.hw_card_keys = tk.Frame(self.pane_hw, padx=14, pady=10, highlightthickness=1)
-        self.hw_card_keys.pack(fill=tk.X)
-
-        self.hw_lbl_keys_hdr = tk.Label(
-            self.hw_card_keys,
-            text="KERNAL KEYBOARD BUFFER INJECTION",
-            anchor="w",
-        )
-        self.hw_lbl_keys_hdr.pack(fill=tk.X, pady=(0, 8))
-
-        self.key_row = tk.Frame(self.hw_card_keys)
-        self.key_row.pack(fill=tk.X, pady=2)
-        self.lbl_keys = tk.Label(self.key_row, text="SEND KEYS:")
-        self.lbl_keys.pack(side=tk.LEFT, padx=(0, 8))
-        self.inp_keys_var = tk.StringVar(value='PRINT "HELLO C64U"\r')
-        self.inp_keys_entry = tk.Entry(
-            self.key_row, textvariable=self.inp_keys_var, width=34, relief=tk.FLAT, highlightthickness=1
-        )
-        self.inp_keys_entry.pack(side=tk.LEFT, padx=(0, 10), ipady=4)
-        b_send = tk.Button(
-            self.key_row,
-            text="▶ INJECT KEYS TO C64",
-            command=self._handle_send_keys,
-            relief=tk.FLAT,
-            padx=10,
-            pady=4,
-            cursor="hand2",
-        )
-        b_send.pack(side=tk.LEFT)
-        self.hw_buttons["hw-send-keys"] = b_send
-
-        # --- TAB 5: ANTIGRAVITY AI CLI CONSOLE ---
-        self.pane_agy = tk.Frame(self.tab_stack)
-
-        # Two-Row AI Header Card (eliminates horizontal clipping at any window width)
-        self.agy_top_bar = tk.Frame(self.pane_agy, padx=10, pady=6, highlightthickness=1)
-        self.agy_top_bar.pack(side=tk.TOP, fill=tk.X, pady=(0, 4))
-
-        self.agy_top_row1 = tk.Frame(self.agy_top_bar)
-        self.agy_top_row1.pack(fill=tk.X, pady=(0, 4))
-
-        self.agy_lbl_provider = tk.Label(self.agy_top_row1, text="CLI:")
-        self.agy_lbl_provider.pack(side=tk.LEFT, padx=(0, 4))
-
-        self.agy_provider_var = tk.StringVar(master=self.root, value=self.agy.provider)
-        self.agy_provider_display_var = tk.StringVar(
-            master=self.root,
-            value=dict(AI_PROVIDERS).get(self.agy.provider, "Antigravity (agy)"),
-        )
-        self.agy_provider_menu = tk.OptionMenu(
-            self.agy_top_row1,
-            self.agy_provider_display_var,
-            *[plabel for _, plabel in AI_PROVIDERS],
-            command=lambda chosen_label: self._on_provider_menu_pick(chosen_label),
-        )
-        self.agy_provider_menu.config(relief=tk.FLAT, highlightthickness=1, padx=6, pady=2)
-        self.agy_provider_menu.pack(side=tk.LEFT, padx=(0, 10))
-
-        self.agy_lbl_lang = tk.Label(self.agy_top_row1, text="TARGET:")
-        self.agy_lbl_lang.pack(side=tk.LEFT, padx=(0, 4))
-
-        self.agy_lang_var = tk.StringVar(value="py")
-        self.agy_lang_menu = tk.OptionMenu(
-            self.agy_top_row1, self.agy_lang_var, "asm", "c", "py", "def"
-        )
-        self.agy_lang_menu.config(relief=tk.FLAT, highlightthickness=1, padx=6, pady=2)
-        self.agy_lang_menu.pack(side=tk.LEFT, padx=(0, 12))
-
-        self.agy_lbl_mode = tk.Label(self.agy_top_row1, text="MODE:")
-        self.agy_lbl_mode.pack(side=tk.LEFT, padx=(0, 4))
-
-        self.agy_mode_var = tk.StringVar(value="auto")
-        self.agy_mode_menu = tk.OptionMenu(
-            self.agy_top_row1, self.agy_mode_var, "auto", "accept-edits", "plan"
-        )
-        self.agy_mode_menu.config(relief=tk.FLAT, highlightthickness=1, padx=6, pady=2)
-        self.agy_mode_menu.pack(side=tk.LEFT, padx=(0, 12))
-
-        self.agy_lbl_effort = tk.Label(self.agy_top_row1, text="EFFORT:")
-        self.agy_lbl_effort.pack(side=tk.LEFT, padx=(0, 4))
-
-        self._syncing_model_effort = False
-        model_key_retro = "claude_model" if self.agy.provider == "claude" else "agy_model"
-        saved_model_retro = str(self._studio_settings.get(model_key_retro, self._studio_settings.get("agy_model", ""))).strip()
-        saved_effort = str(self._studio_settings.get("agy_effort", "medium")).strip().lower()
-        if saved_effort not in AGY_EFFORT_LEVELS:
-            saved_effort = "medium"
-        saved_effort = infer_effort_from_model(saved_model_retro) or saved_effort
-        self.agy_effort_var = tk.StringVar(master=self.root, value=saved_effort)
-        self.agy_effort_menu = tk.OptionMenu(
-            self.agy_top_row1, self.agy_effort_var, *AGY_EFFORT_LEVELS
-        )
-        self.agy_effort_menu.config(relief=tk.FLAT, highlightthickness=1, padx=6, pady=2)
-        self.agy_effort_menu.pack(side=tk.LEFT, padx=(0, 10))
-
-        self.btn_agy_setup_tab = tk.Button(
-            self.agy_top_row1,
-            text="CLI SETUP",
-            command=self.action_open_agy_setup,
-            relief=tk.FLAT,
-            padx=8,
-            pady=3,
-            cursor="hand2",
-        )
-        self.btn_agy_setup_tab.pack(side=tk.RIGHT, padx=(4, 0))
-
-        self.btn_agy_term = tk.Button(
-            self.agy_top_row1,
-            text="▶ CLI TERM",
-            command=self.action_launch_agy_terminal,
-            relief=tk.FLAT,
-            padx=8,
-            pady=3,
-            cursor="hand2",
-        )
-        self.btn_agy_term.pack(side=tk.RIGHT, padx=4)
-
-        self.btn_agy_clear = tk.Button(
-            self.agy_top_row1,
-            text="CLEAR",
-            command=self._clear_agy_chat,
-            relief=tk.FLAT,
-            padx=8,
-            pady=3,
-            cursor="hand2",
-        )
-        self.btn_agy_clear.pack(side=tk.RIGHT, padx=4)
-
-        self.agy_top_row2 = tk.Frame(self.agy_top_bar)
-        self.agy_top_row2.pack(fill=tk.X)
-
-        self.agy_lbl_model = tk.Label(self.agy_top_row2, text="MODEL:")
-        self.agy_lbl_model.pack(side=tk.LEFT, padx=(0, 4))
-
-        model_key = "claude_model" if self.agy.provider == "claude" else "agy_model"
-        saved_model = str(self._studio_settings.get(model_key, self._studio_settings.get("agy_model", ""))).strip()
-        self.agy_model_var = tk.StringVar(master=self.root, value=saved_model)
-        self.agy_model_display_var = tk.StringVar(master=self.root, value="")
-        self._agy_model_choices: list[tuple[str, str]] = default_models_for_provider(self.agy.provider)
-        if saved_model and all(mid != saved_model for mid, _ in self._agy_model_choices):
-            self._agy_model_choices.append((saved_model, saved_model))
-        self.agy_model_menu = tk.OptionMenu(
-            self.agy_top_row2,
-            self.agy_model_display_var,
-            *[lbl for _, lbl in self._agy_model_choices],
-        )
-        self.agy_model_menu.config(relief=tk.FLAT, highlightthickness=1, padx=6, pady=2)
-        self.agy_model_menu.pack(side=tk.LEFT, padx=(0, 12))
-        self._refresh_agy_model_menu(self._agy_model_choices)
-        self._sync_effort_controls_for_model()
-        self._loading_studio_settings = False
-        self.agy_model_var.trace_add("write", self._on_agy_model_var_changed)
-        self.agy_effort_var.trace_add("write", self._on_agy_effort_var_changed)
-
-        self.agy_include_ctx_var = tk.BooleanVar(value=True)
-        self.agy_chk_ctx = tk.Checkbutton(
-            self.agy_top_row2,
-            text="EDITOR CTX",
-            variable=self.agy_include_ctx_var,
-            relief=tk.FLAT,
-            highlightthickness=0,
-        )
-        self.agy_chk_ctx.pack(side=tk.LEFT, padx=(0, 10))
-
-        self.agy_continue_var = tk.BooleanVar(value=False)
-        self.agy_chk_cont = tk.Checkbutton(
-            self.agy_top_row2,
-            text="CONTINUE (-c)",
-            variable=self.agy_continue_var,
-            relief=tk.FLAT,
-            highlightthickness=0,
-        )
-        self.agy_chk_cont.pack(side=tk.LEFT, padx=(0, 10))
-
-        self.agy_auto_apply_var = tk.BooleanVar(value=True)
-        self.agy_chk_apply = tk.Checkbutton(
-            self.agy_top_row2,
-            text="AUTO-APPLY",
-            variable=self.agy_auto_apply_var,
-            relief=tk.FLAT,
-            highlightthickness=0,
-        )
-        self.agy_chk_apply.pack(side=tk.LEFT, padx=(0, 10))
-
-        self.agy_watch_cli_var = tk.BooleanVar(value=True)
-        self.agy_chk_watch = tk.Checkbutton(
-            self.agy_top_row2,
-            text="LIVE CLI SYNC",
-            variable=self.agy_watch_cli_var,
-            relief=tk.FLAT,
-            highlightthickness=0,
-        )
-        self.agy_chk_watch.pack(side=tk.LEFT, padx=(0, 8))
-
-        # Dock bottom action bar BEFORE expanding chat frame so buttons never clip
-        self.agy_action_bar = tk.Frame(self.pane_agy, pady=4)
-        self.agy_action_bar.pack(side=tk.BOTTOM, fill=tk.X)
-
-        self.btn_agy_apply = tk.Button(
-            self.agy_action_bar,
-            text="APPLY LAST CODE TO EDITOR",
-            command=self.action_apply_last_agy_code,
-            relief=tk.FLAT,
-            padx=10,
-            pady=4,
-            cursor="hand2",
-        )
-        self.btn_agy_apply.pack(side=tk.LEFT, padx=(0, 8))
-
-        self.btn_agy_apply_run = tk.Button(
-            self.agy_action_bar,
-            text="▶ APPLY & DMA RUN [F5]",
-            command=self.action_apply_and_run_agy_code,
-            relief=tk.FLAT,
-            padx=10,
-            pady=4,
-            cursor="hand2",
-        )
-        self.btn_agy_apply_run.pack(side=tk.LEFT, padx=(0, 8))
-
-        agy_chat_wrap = tk.Frame(self.pane_agy, highlightthickness=1)
-        agy_chat_wrap.pack(side=tk.TOP, fill=tk.BOTH, expand=True, pady=(0, 4))
-        self.agy_chat_wrap = agy_chat_wrap
-
-        self.agy_chat_scroll = tk.Scrollbar(agy_chat_wrap)
-        self.agy_chat_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-
-        self.agy_chat_text = tk.Text(
-            agy_chat_wrap,
-            wrap="word",
-            bd=0,
-            padx=12,
-            pady=8,
-            spacing1=2,
-            spacing3=2,
-            highlightthickness=0,
-        )
-        self.agy_chat_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self.agy_chat_text.config(yscrollcommand=self.agy_chat_scroll.set)
-        self.agy_chat_scroll.config(command=self.agy_chat_text.yview)
-
-        # --- TAB 6: DEBUG SYMBOLS (FOR C64 ULTIMATE 1.2.1 MACHINE CODE MONITOR) ---
-        self.pane_symbols = tk.Frame(self.tab_stack)
-        self.sym_bar = tk.Frame(self.pane_symbols, padx=8, pady=5, highlightthickness=1)
-        self.sym_bar.pack(fill=tk.X, pady=(0, 4))
-
-        self.sym_title_lbl = tk.Label(
-            self.sym_bar,
-            text="MONITOR DEBUG SYMBOLS (.SYM / .VS / .LBL)",
-            anchor="w",
-        )
-        self.sym_title_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True)
-
-        self.sym_filter_lbl = tk.Label(self.sym_bar, text="FILTER:")
-        self.sym_filter_lbl.pack(side=tk.LEFT, padx=(6, 4))
-
-        self.sym_filter_var = tk.StringVar(master=self.root, value="")
-        self.sym_filter_entry = tk.Entry(
-            self.sym_bar,
-            textvariable=self.sym_filter_var,
-            width=16,
-            relief=tk.FLAT,
-            highlightthickness=1,
-        )
-        self.sym_filter_entry.pack(side=tk.LEFT, padx=(0, 6), ipady=2)
-        self.sym_filter_entry.bind("<KeyRelease>", lambda _e: self._render_symbols_list())
-
-        self.btn_sym_refresh = tk.Button(
-            self.sym_bar,
-            text="REFRESH",
-            command=self.refresh_symbols_panel,
-            relief=tk.FLAT,
-            padx=8,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_sym_refresh.pack(side=tk.LEFT, padx=(0, 4))
-
-        self.btn_sym_copy = tk.Button(
-            self.sym_bar,
-            text="COPY $ADDR",
-            command=self.action_copy_selected_symbol,
-            relief=tk.FLAT,
-            padx=8,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_sym_copy.pack(side=tk.LEFT, padx=(0, 4))
-
-        self.btn_sym_export = tk.Button(
-            self.sym_bar,
-            text="EXPORT .VS",
-            command=self.action_export_symbols_vs,
-            relief=tk.FLAT,
-            padx=8,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_sym_export.pack(side=tk.LEFT, padx=(0, 4))
-
-        self.btn_sym_sync_mon = tk.Button(
-            self.sym_bar,
-            text="SYNC .MON",
-            command=self.action_sync_monitor_session,
-            relief=tk.FLAT,
-            padx=8,
-            pady=2,
-            cursor="hand2",
-        )
-        self.btn_sym_sync_mon.pack(side=tk.LEFT)
-
-        sym_wrap = tk.Frame(self.pane_symbols, highlightthickness=1)
-        sym_wrap.pack(fill=tk.BOTH, expand=True)
-        self.sym_wrap = sym_wrap
-
-        self.sym_scroll = tk.Scrollbar(sym_wrap)
-        self.sym_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-
-        self.symbols_listbox = tk.Listbox(
-            sym_wrap,
-            bd=0,
-            highlightthickness=0,
-            activestyle="none",
-        )
-        self.symbols_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self.symbols_listbox.config(yscrollcommand=self.sym_scroll.set)
-        self.sym_scroll.config(command=self.symbols_listbox.yview)
-        self.symbols_listbox.bind("<Double-Button-1>", lambda _e: self.action_copy_selected_symbol())
-
-        # 5. Always-Accessible Antigravity CLI Prompt Bar (across bottom of C64 Studio)
-        self.agy_quick_bar = tk.Frame(self.studio_frame, padx=10, pady=5, highlightthickness=1)
-        self.agy_quick_bar.pack(fill=tk.X, padx=14, pady=(2, 2))
-
-        self.lbl_agy_prompt = tk.Label(
-            self.agy_quick_bar,
-            text="AI PROMPT [⇧F12]:",
-            anchor="w",
-        )
-        self.lbl_agy_prompt.pack(side=tk.LEFT, padx=(0, 8))
-
-        self.agy_prompt_var = tk.StringVar()
-        self.agy_prompt_entry = tk.Entry(
-            self.agy_quick_bar,
-            textvariable=self.agy_prompt_var,
-            relief=tk.FLAT,
-            highlightthickness=1,
-        )
-        self.agy_prompt_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8), ipady=4)
-        self.agy_prompt_entry.bind("<Return>", lambda _e: self.action_send_agy_prompt())
-
-        self.btn_agy_send = tk.Button(
-            self.agy_quick_bar,
-            text="▶ ASK AGY",
-            command=self.action_send_agy_prompt,
-            relief=tk.FLAT,
-            padx=12,
-            pady=4,
-            cursor="hand2",
-        )
-        self.btn_agy_send.pack(side=tk.LEFT, padx=(0, 6))
-
-        self.btn_agy_quick_setup = tk.Button(
-            self.agy_quick_bar,
-            text="CLI SETUP",
-            command=self.action_open_agy_setup,
-            relief=tk.FLAT,
-            padx=8,
-            pady=4,
-            cursor="hand2",
-        )
-        self.btn_agy_quick_setup.pack(side=tk.LEFT)
-
-        # 6. Slim Bottom Retro DMA & Tape Telemetry Footer
-        self.deck_frame = tk.Frame(self.studio_frame, padx=8, pady=4, highlightthickness=1)
-        self.deck_frame.pack(fill=tk.X, padx=14, pady=(2, 8))
-
-        self.deck_canvas = tk.Canvas(self.deck_frame, height=30, highlightthickness=0, bd=0)
-        self.deck_canvas.pack(fill=tk.X)
-        self.deck_canvas.bind("<Configure>", lambda _e: self.root.after_idle(self._draw_bottom_deck))
-
-        self.status_row = tk.Frame(self.deck_frame)
-        self.status_row.pack(fill=tk.X, pady=(3, 0))
-
-        self.credits_hint_lbl = tk.Label(
-            self.status_row,
-            text="F3:LOAD  F7:COMPILE  F5:SEND C64U  F10:MENUS",
-            anchor="e",
-        )
-        self.credits_hint_lbl.pack(side=tk.RIGHT, padx=(12, 0))
-
-        self.prompt_lbl = tk.Label(self.status_row, text="READY. █", anchor="w")
-        self.prompt_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True)
-
-        # Dock bottom bars with side=BOTTOM BEFORE workspace_frame expands so they never clip at high DPI
-        self.workspace_frame.pack_forget()
-        self.agy_quick_bar.pack_forget()
-        self.deck_frame.pack_forget()
-        self.deck_frame.pack(side=tk.BOTTOM, fill=tk.X, padx=14, pady=(2, 8))
-        self.agy_quick_bar.pack(side=tk.BOTTOM, fill=tk.X, padx=14, pady=(2, 2))
-        self.workspace_frame.pack(fill=tk.BOTH, expand=True, padx=14, pady=(0, 4))
-
-        self.switch_tab("tab-asm")
-
     # -----------------------------------------------------------------------
     # Startup Splash Screen ("C64 Studio by Station88 Retro" Fade In / Out)
     # -----------------------------------------------------------------------
@@ -6253,16 +4836,15 @@ class C64StudioApp:
 
     def _splash_bg_hex(self) -> str:
         """Return the active top-bar background hex so the splash icon blends into its dock target."""
-        if self.is_modern_ui():
-            pal = getattr(self, "_modern_palette", None)
-            if isinstance(pal, dict) and pal.get("panel_bg"):
-                return str(pal["panel_bg"])
-            if HAS_MODERNTTK:
-                try:
-                    return str(mtk.ThemeManager.instance().palette.surface)
-                except Exception:
-                    pass
-        return str(THEMES[self.current_theme]["paper"])
+        pal = getattr(self, "_modern_palette", None)
+        if isinstance(pal, dict) and pal.get("panel_bg"):
+            return str(pal["panel_bg"])
+        if HAS_MODERNTTK:
+            try:
+                return str(mtk.ThemeManager.instance().palette.surface)
+            except Exception:
+                pass
+        return "#181820"
 
     @staticmethod
     def _hex_to_rgb(hex_color: str) -> Tuple[int, int, int]:
@@ -6651,7 +5233,6 @@ class C64StudioApp:
         self._boot_active = False
         self._border_busy = False
         self.studio_frame.pack(fill=tk.BOTH, expand=True)
-        self._draw_border_and_divider()
         self._draw_bottom_deck()
         self._write_log('**** COMMODORE 64 BASIC V2 ****  //  LOAD "C64U-STUDIO",8,1  //  READY.')
         self._write_log(f"C64U Target: http://{self.client.host}:{self.client.port}")
@@ -6752,21 +5333,17 @@ class C64StudioApp:
                     pass
 
     def is_modern_ui(self) -> bool:
-        return self.ui_mode == UI_MODE_MODERN and HAS_MODERNTTK and self._modern_notebook is not None
+        return bool(HAS_MODERNTTK and self._modern_notebook is not None)
 
     def action_open_command_palette(self) -> None:
         """Open the VS Code / Spotlight-style ModernTtk Command Palette (Ctrl+Shift+P)."""
-        if self.is_modern_ui() and self._modern_command_palette is not None:
+        if self._modern_command_palette is not None:
             self._modern_command_palette.show()
         else:
             self.action_focus_menu()
 
-    def _retro_theme_dict(self) -> dict[str, object]:
-        """Return the active Retro C64 palette dict for Retro-mode popups and dialogs."""
-        return THEMES[self.current_theme]
-
     def action_open_settings(self) -> None:
-        """Open the Studio Settings dialog styled for the active UI mode (Modern or Retro C64)."""
+        """Open the ModernTtk Studio Settings dialog."""
         modal = StudioSettingsModal()
         self._last_settings_modal = modal
         dlg = modal.show_tk(self)
@@ -6838,565 +5415,73 @@ class C64StudioApp:
         if persist:
             self._studio_settings["modern_theme"] = norm
             save_studio_settings({"modern_theme": norm})
-        if self.is_modern_ui():
-            self.apply_theme(self.current_theme)
+        self.apply_theme(self.current_theme)
         return norm
 
-    def set_ui_mode(self, mode: str, persist: bool = True) -> str:
-        """
-        Switch C64U Studio live between ``"modern"`` (ModernTtk default) and ``"retro"`` (classic C64 CRT)
-        while preserving all open tabs, code buffers, build logs, AI chat, and hardware status.
-        """
-        target = normalize_ui_mode(mode)
-        if persist:
-            self._studio_settings["ui_mode"] = target
-            save_studio_settings({"ui_mode": target, "modern_theme": self.modern_theme})
+    def apply_theme(self, theme_name: str = "Commodore 64") -> None:
+        self.current_theme = theme_name or "Commodore 64"
 
-        if target == self.ui_mode and (
-            (target == UI_MODE_MODERN and self.is_modern_ui())
-            or (target == UI_MODE_RETRO and not self.is_modern_ui())
-        ):
-            return self.ui_mode
-
-        # Snapshot live UI buffers & controls before rebuilding widgets
-        if self.open_tabs:
-            try:
-                self._sync_active_tab_from_widgets()
-            except Exception:
-                pass
-        prev_py = self.py_text.get("1.0", "end-1c") if hasattr(self, "py_text") else ""
-        prev_asm = self.asm_text.get("1.0", "end-1c") if hasattr(self, "asm_text") else ""
-        prev_log = self.log_text.get("1.0", "end-1c") if hasattr(self, "log_text") else ""
-        prev_chat = self.agy_chat_text.get("1.0", "end-1c") if hasattr(self, "agy_chat_text") else ""
-        prev_tab = self._active_tab
-        prev_agy_lang = self.agy_lang_var.get() if hasattr(self, "agy_lang_var") else self.file_mode
-        prev_agy_mode = self.agy_mode_var.get() if hasattr(self, "agy_mode_var") else "auto"
-        prev_agy_effort = self.agy_effort_var.get() if hasattr(self, "agy_effort_var") else "medium"
-        prev_agy_model = self.agy_model_var.get() if hasattr(self, "agy_model_var") else ""
-        prev_inc_ctx = bool(self.agy_include_ctx_var.get()) if hasattr(self, "agy_include_ctx_var") else True
-        prev_cont = bool(self.agy_continue_var.get()) if hasattr(self, "agy_continue_var") else False
-        prev_apply = bool(self.agy_auto_apply_var.get()) if hasattr(self, "agy_auto_apply_var") else True
-        prev_watch = bool(self.agy_watch_cli_var.get()) if hasattr(self, "agy_watch_cli_var") else True
-        prev_find = self.find_var.get() if hasattr(self, "find_var") else ""
-        prev_sym_filter = self.sym_filter_var.get() if hasattr(self, "sym_filter_var") else ""
-        prev_models = list(getattr(self, "_agy_model_choices", []))
-
-        self.ui_mode = target
-        self._open_menu_category = None
-        for child in list(self.root.winfo_children()):
-            try:
-                child.destroy()
-            except tk.TclError:
-                pass
-
-        self._loading_studio_settings = True
-        self._build_ui()
-        self.agy_lang_var.set(prev_agy_lang)
-        self.agy_mode_var.set(prev_agy_mode)
-        self.agy_effort_var.set(prev_agy_effort)
-        self.agy_model_var.set(prev_agy_model)
-        self.agy_include_ctx_var.set(prev_inc_ctx)
-        self.agy_continue_var.set(prev_cont)
-        self.agy_auto_apply_var.set(prev_apply)
-        self.agy_watch_cli_var.set(prev_watch)
-        self.find_var.set(prev_find)
-        self.sym_filter_var.set(prev_sym_filter)
-        if prev_models:
-            self._refresh_agy_model_menu(prev_models)
-        self._loading_studio_settings = False
-
-        self.apply_theme(self.current_theme)
-
-        # Restore buffers & active tab cleanly without disturbing dirty flags
-        self._restoring_tab = True
-        try:
-            self._set_python_text(prev_py)
-            self._set_asm_text(prev_asm)
-        finally:
-            self._restoring_tab = False
-        if prev_log:
-            self.log_text.delete("1.0", tk.END)
-            self.log_text.insert("1.0", prev_log)
-            self.log_text.see(tk.END)
-        if prev_chat:
-            self.agy_chat_text.delete("1.0", tk.END)
-            self.agy_chat_text.insert("1.0", prev_chat)
-            self.agy_chat_text.see(tk.END)
-
-        self._render_symbols_list()
-        self._update_mode_badge()
-        self._refresh_agy_badge(self.agy_status)
-        self.switch_tab(prev_tab)
-        label = "MODERN VIEW (MODERNTTK)" if target == UI_MODE_MODERN else "RETRO C64 MODE"
-        self.notify(f"SWITCHED TO {label}")
-        return self.ui_mode
-
-    def apply_theme(self, theme_name: str) -> None:
-        if theme_name not in THEMES:
-            theme_name = "Commodore 64"
-        self.current_theme = theme_name
-
-        if self.is_modern_ui():
-            mt = apply_modern_theme(self.root, self.modern_theme)
-            self._modern_palette = mt
-            code_font = str(mt["font_family"])
-            f_code = (code_font, 10)
-            f_small = (code_font, 9)
-
-            self._apply_application_icon(self.root)
-            self._load_badge_images()
-            top_icon = (
-                self._app_icon_placeholder_img
-                if (self._splash_win is not None and self._app_icon_placeholder_img is not None)
-                else (self._app_icon_badge_img or self._c64_badge_img)
-            )
-            if top_icon is not None:
-                self.c64_logo_lbl.configure(image=top_icon, bg=str(mt["panel_bg"]))
-            if hasattr(self, "_modern_top_sep") and self._modern_top_sep is not None and self._modern_top_sep.winfo_exists():
-                self._modern_top_sep.configure(bg=str(mt.get("border", "#333333")))
-
-            ed_bg = str(mt["editor_bg"])
-            ed_fg = str(mt["editor_fg"])
-            gut_bg = str(mt["gutter_bg"])
-            gut_fg = str(mt["gutter_fg"])
-            sel_bg = str(mt["button_bg"])
-            sel_fg = str(mt["button_fg"])
-            acc = str(mt["accent"])
-
-            self.py_gutter.configure(font=f_code, bg=gut_bg, fg=gut_fg)
-            self.py_text.configure(
-                font=f_code, bg=ed_bg, fg=ed_fg,
-                insertbackground=acc, selectbackground=sel_bg, selectforeground=sel_fg,
-            )
-            self.asm_gutter.configure(font=f_code, bg=gut_bg, fg=gut_fg)
-            self.asm_text.configure(
-                font=f_code, bg=ed_bg, fg=ed_fg,
-                insertbackground=acc, selectbackground=sel_bg, selectforeground=sel_fg,
-            )
-            self.log_text.configure(font=f_code, bg=ed_bg, fg=ed_fg, insertbackground=acc)
-            self.agy_chat_text.configure(font=f_code, bg=ed_bg, fg=ed_fg, insertbackground=acc)
-            self.label_listbox.configure(
-                font=f_small, bg=ed_bg, fg=str(mt["cyan"]),
-                selectbackground=sel_bg, selectforeground=sel_fg,
-            )
-            self.ast_listbox.configure(
-                font=f_code, bg=ed_bg, fg=ed_fg,
-                selectbackground=sel_bg, selectforeground=sel_fg,
-            )
-            self.symbols_listbox.configure(
-                font=f_code, bg=ed_bg, fg=ed_fg,
-                selectbackground=sel_bg, selectforeground=sel_fg,
-            )
-
-            self._configure_syntax_tags()
-            self._highlight_asm_editor()
-            self._highlight_py_editor()
-            self._update_language_button_styles()
-            self._refresh_agy_badge(self.agy_status)
-            self._sync_build_format_button()
-            self._sync_menu_drawer()
-            self._last_file_tab_sig = None
-            self._render_file_tab_bar()
-            self._sync_editor_display()
-            return
-
-        t = THEMES[theme_name]
-        font_fam = str(t["font_family"])
-
-        f_banner = (font_fam, 10, "bold")
-        f_hdr = (font_fam, 9, "bold")
-        f_btn = (font_fam, 8, "bold")
-        f_code = (font_fam, 10, "bold")
-        f_small = (font_fam, 8, "bold")
+        mt = apply_modern_theme(self.root, self.modern_theme)
+        self._modern_palette = mt
+        code_font = str(mt["font_family"])
+        f_code = (code_font, 10)
+        f_small = (code_font, 9)
 
         self._apply_application_icon(self.root)
         self._load_badge_images()
-
         top_icon = (
             self._app_icon_placeholder_img
             if (self._splash_win is not None and self._app_icon_placeholder_img is not None)
             else (self._app_icon_badge_img or self._c64_badge_img)
         )
         if top_icon is not None:
-            self.c64_logo_lbl.configure(image=top_icon, bg=str(t["paper"]))
+            self.c64_logo_lbl.configure(image=top_icon, bg=str(mt["panel_bg"]))
+        if hasattr(self, "_modern_top_sep") and self._modern_top_sep is not None and self._modern_top_sep.winfo_exists():
+            self._modern_top_sep.configure(bg=str(mt.get("border", "#333333")))
 
-        # Outer paper containers
-        for frame in (
-            self.screen_frame,
-            self.studio_frame,
-            self.top_bar,
-            self.header_right,
-            self.workspace_frame,
-            self.right_pane,
-            self.tab_bar,
-            self.tab_stack,
-            self.pane_asm,
-            self.editor_stack,
-            self.asm_body_frame,
-            self.pane_log,
-            self.pane_ast,
-            self.pane_hw,
-            self.pane_agy,
-            self.agy_action_bar,
-        ):
-            frame.configure(bg=str(t["paper"]))
+        ed_bg = str(mt["editor_bg"])
+        ed_fg = str(mt["editor_fg"])
+        gut_bg = str(mt["gutter_bg"])
+        gut_fg = str(mt["gutter_fg"])
+        sel_bg = str(mt["button_bg"])
+        sel_fg = str(mt["button_fg"])
+        acc = str(mt["accent"])
 
-        # Bordered cards & bars (panel_bg + accent border)
-        for panel_card in (
-            self.command_ribbon,
-            self.menu_bar,
-            self.file_tab_bar,
-            self.left_hdr_bar,
-            self.log_bar,
-            self.hw_card_actions,
-            self.hw_card_mem,
-            self.hw_card_keys,
-            self.agy_top_bar,
-            self.agy_quick_bar,
-            self.deck_frame,
-        ):
-            panel_card.configure(bg=str(t["panel_bg"]), highlightbackground=str(t["accent"]))
-
-        # Inner borderless panel rows (prevents raw #F0F0F0 Tk stripes)
-        for inner_row in (
-            self.ribbon_left,
-            self.ribbon_right,
-            self.menu_drawer_hdr,
-            self.menu_cols_wrap,
-            self.file_tabs_inner,
-            self.file_tabs_right,
-            self.hw_btn_row1,
-            self.poke_row,
-            self.hw_diag_row,
-            self.key_row,
-            self.agy_top_row1,
-            self.agy_top_row2,
-            self.nav_list_wrap,
-            self.status_row,
-        ):
-            inner_row.configure(bg=str(t["panel_bg"]))
-
-        # Seamless dark editor utility bars
-        for util_bar in (self.py_toolbar, self.asm_toolbar):
-            util_bar.configure(bg=str(t["gutter_bg"]))
-
-        # Bordered editor & console containers
-        for code_wrap in (
-            self.source_view_frame,
-            self.asm_view_frame,
-            self.log_wrap,
-            self.ast_wrap,
-            self.agy_chat_wrap,
-        ):
-            code_wrap.configure(bg=str(t["editor_bg"]), highlightbackground=str(t["accent"]))
-
-        self.screen_frame.configure(
-            highlightbackground=str(t["accent"]),
-            highlightcolor=str(t["accent"]),
-        )
-        self.agy_live_bar.configure(bg=str(t["panel_bg"]), highlightbackground=str(t["accent_bright"]))
-        self.agy_live_lbl.configure(font=f_small, bg=str(t["panel_bg"]), fg=str(t["accent_bright"]))
-        self.btn_agy_live_log.configure(font=f_btn, bg=str(t["button_bg"]), fg=str(t["button_fg"]))
-
-        self.banner_label.configure(
-            text="C64U STUDIO",
-            font=f_banner,
-            bg=str(t["paper"]),
-            fg=str(t["ink"]),
-        )
-        self._update_language_button_styles()
-        self._refresh_agy_badge(self.agy_status)
-
-        if hasattr(self, "btn_settings"):
-            self.btn_settings.configure(
-                font=f_btn,
-                bg=str(t["panel_bg"]),
-                fg=str(t["accent_bright"]),
-            )
-        self.btn_fullscreen.configure(
-            font=f_btn,
-            bg=str(t["panel_bg"]),
-            fg=str(t["accent_bright"]),
-        )
-
-        # Style Command Ribbon & Collapsible Menu Drawer
-        self.menu_drawer_title.configure(font=f_hdr, bg=str(t["panel_bg"]), fg=str(t["accent"]), padx=4, pady=2)
-        self.btn_close_menu.configure(
-            font=f_btn,
-            bg=str(t["panel_bg"]),
-            fg=str(t["warning"]),
-            activebackground=str(t["button_bg"]),
-            activeforeground=str(t["button_fg"]),
-        )
-        for qb in self.quick_ribbon_buttons:
-            qb.configure(
-                font=f_btn,
-                bg=str(t["button_bg"]),
-                fg=str(t["button_fg"]),
-                activebackground=str(t["button_active_bg"]),
-                activeforeground=str(t["button_active_fg"]),
-            )
-        self.btn_quick_run.configure(
-            font=f_btn,
-            bg=str(t["success"]),
-            fg="#000000",
-            activebackground=str(t["accent_bright"]),
-            activeforeground="#000000",
-        )
-        self._sync_build_format_button()
-
-        for col_f in self.col_frames.values():
-            col_f.configure(bg=str(t["panel_bg"]), highlightbackground=str(t["paper"]))
-        for col_lbl in self._col_hdr_inside.values():
-            col_lbl.configure(font=f_small, bg=str(t["panel_bg"]), fg=str(t["accent"]))
-
-        for bid, b in self.menu_buttons.items():
-            if bid in self.col_headers:
-                continue
-            fg_col = str(t["panel_fg"])
-            if bid in ("quick-btn-run", "btn-send-c64u", "btn-gd-ai-gen"):
-                fg_col = str(t["success"])
-            elif bid in ("quick-btn-reset", "btn-decompile-disk"):
-                fg_col = str(t["warning"])
-            elif bid in ("btn-quit", "btn-c64u-reboot"):
-                fg_col = str(t["danger"])
-            b.configure(
-                font=f_btn,
-                bg=str(t["editor_bg"]),
-                fg=fg_col,
-                activebackground=str(t["button_bg"]),
-                activeforeground=str(t["button_fg"]),
-            )
-
-        self._sync_menu_drawer()
-
-        self.bridge_status_lbl.configure(
-            font=f_btn,
-            bg=str(t["editor_bg"]),
-            fg=str(t["accent"]),
-        )
-
-        self.btn_tab_open.configure(font=f_btn, bg=str(t["button_bg"]), fg=str(t["button_fg"]))
-        self.btn_save_all_tabs.configure(font=f_btn, bg=str(t["warning"]), fg="#000000")
-        self._render_file_tab_bar()
-
-        # Style Unified Single-Screen Editor Header & Source View
-        self.left_title_lbl.configure(font=f_hdr, bg=str(t["panel_bg"]), fg=str(t["accent"]), padx=4, pady=2)
-        for lbtn in (
-            self.btn_py_to_asm,
-            self.btn_new_sid_hdr,
-            self.btn_new_asm_hdr,
-            self.btn_new_basic_hdr,
-            self.btn_new_c,
-            self.btn_new_py,
-        ):
-            lbtn.configure(font=f_btn, bg=str(t["button_bg"]), fg=str(t["button_fg"]))
-
-        for pbtn in (self.btn_py_comment, self.btn_py_find_go, self.btn_pbasic_conv, self.btn_basic_renum, self.btn_basic_petscii):
-            pbtn.configure(font=f_btn, bg=str(t["panel_bg"]), fg=str(t["accent_bright"]))
-        self.py_find_lbl.configure(font=f_small, bg=str(t["gutter_bg"]), fg=str(t["ink"]))
-        self.py_find_entry.configure(
-            font=f_small,
-            bg=str(t["input_bg"]),
-            fg=str(t["input_fg"]),
-            insertbackground=str(t["input_fg"]),
-            highlightbackground=str(t["accent"]),
-        )
-        self.py_cursor_lbl.configure(font=f_small, bg=str(t["gutter_bg"]), fg=str(t["accent_bright"]), padx=4, pady=2)
-
-        self.py_editor_container.configure(bg=str(t["editor_bg"]))
-        self.py_gutter.configure(font=f_code, bg=str(t["gutter_bg"]), fg=str(t["gutter_fg"]))
+        self.py_gutter.configure(font=f_code, bg=gut_bg, fg=gut_fg)
         self.py_text.configure(
-            font=f_code,
-            bg=str(t["editor_bg"]),
-            fg=str(t["editor_fg"]),
-            insertbackground=str(t["accent_bright"]),
-            selectbackground=str(t["button_bg"]),
-            selectforeground=str(t["button_fg"]),
+            font=f_code, bg=ed_bg, fg=ed_fg,
+            insertbackground=acc, selectbackground=sel_bg, selectforeground=sel_fg,
         )
-
-        self.label_nav_frame.configure(bg=str(t["panel_bg"]), highlightbackground=str(t["accent"]))
-        self.label_nav_hdr.configure(font=f_small, bg=str(t["panel_bg"]), fg=str(t["accent"]), padx=6, pady=4)
-        self.label_listbox.configure(
-            font=f_small,
-            bg=str(t["editor_bg"]),
-            fg=str(t["cyan"]),
-            selectbackground=str(t["button_bg"]),
-            selectforeground=str(t["button_fg"]),
-        )
-
-        # Style ASM View & Tabs
-        self.mode_badge_lbl.configure(font=f_small, bg=str(t["paper"]), fg=str(t["accent"]))
-        self.btn_back_to_source.configure(font=f_btn, bg=str(t["accent"]), fg="#000000")
-        self.btn_promote_asm.configure(font=f_btn, bg=str(t["success"]), fg="#000000")
-        for btn in (
-            self.btn_asm_comment,
-            self.btn_find_go,
-            self.btn_toggle_labels,
-            self.btn_asm_debug,
-            self.btn_asm_branches,
-            self.btn_asm_advisor,
-        ):
-            btn.configure(font=f_btn, bg=str(t["panel_bg"]), fg=str(t["accent_bright"]))
-
-        self.log_title_lbl.configure(font=f_hdr, bg=str(t["panel_bg"]), fg=str(t["accent"]), padx=4, pady=2)
-        self.btn_clear_log.configure(font=f_btn, bg=str(t["button_bg"]), fg=str(t["button_fg"]))
-
-        self.find_lbl.configure(font=f_small, bg=str(t["gutter_bg"]), fg=str(t["ink"]))
-        self.find_entry.configure(
-            font=f_small,
-            bg=str(t["input_bg"]),
-            fg=str(t["input_fg"]),
-            insertbackground=str(t["input_fg"]),
-            highlightbackground=str(t["accent"]),
-        )
-        self.asm_cursor_lbl.configure(font=f_small, bg=str(t["gutter_bg"]), fg=str(t["accent_bright"]), padx=4, pady=2)
-
-        self.asm_editor_container.configure(bg=str(t["editor_bg"]))
-        self.asm_gutter.configure(font=f_code, bg=str(t["gutter_bg"]), fg=str(t["gutter_fg"]))
+        self.asm_gutter.configure(font=f_code, bg=gut_bg, fg=gut_fg)
         self.asm_text.configure(
-            font=f_code,
-            bg=str(t["editor_bg"]),
-            fg=str(t["editor_fg"]),
-            insertbackground=str(t["accent_bright"]),
-            selectbackground=str(t["button_bg"]),
-            selectforeground=str(t["button_fg"]),
+            font=f_code, bg=ed_bg, fg=ed_fg,
+            insertbackground=acc, selectbackground=sel_bg, selectforeground=sel_fg,
         )
-
-        self.log_text.configure(
-            font=f_code,
-            bg=str(t["editor_bg"]),
-            fg=str(t["ink"]),
-            insertbackground=str(t["accent_bright"]),
+        self.log_text.configure(font=f_code, bg=ed_bg, fg=ed_fg, insertbackground=acc)
+        self.agy_chat_text.configure(font=f_code, bg=ed_bg, fg=ed_fg, insertbackground=acc)
+        self.label_listbox.configure(
+            font=f_small, bg=ed_bg, fg=str(mt["cyan"]),
+            selectbackground=sel_bg, selectforeground=sel_fg,
         )
         self.ast_listbox.configure(
-            font=f_code,
-            bg=str(t["editor_bg"]),
-            fg=str(t["ink"]),
-            selectbackground=str(t["button_bg"]),
-            selectforeground=str(t["button_fg"]),
+            font=f_code, bg=ed_bg, fg=ed_fg,
+            selectbackground=sel_bg, selectforeground=sel_fg,
         )
-
-        # Style Hardware Tab (3 Structured Cards)
-        for lbl in (
-            self.hw_lbl_title,
-            self.hw_lbl_mem,
-            self.hw_lbl_keys_hdr,
-            self.lbl_addr,
-            self.lbl_val,
-            self.lbl_keys,
-        ):
-            lbl.configure(font=f_hdr, bg=str(t["panel_bg"]), fg=str(t["accent"]))
-        for entry in (self.inp_addr_entry, self.inp_val_entry, self.inp_keys_entry):
-            entry.configure(
-                font=f_code,
-                bg=str(t["input_bg"]),
-                fg=str(t["input_fg"]),
-                insertbackground=str(t["input_fg"]),
-                highlightbackground=str(t["accent"]),
-            )
-        for bid, b in self.hw_buttons.items():
-            if bid in ("hw-run-prg", "hw-send-keys"):
-                b.configure(font=f_btn, bg=str(t["success"]), fg="#000000")
-            elif bid == "hw-reboot":
-                b.configure(font=f_btn, bg=str(t["danger"]), fg="#FFFFFF")
-            else:
-                b.configure(font=f_btn, bg=str(t["button_bg"]), fg=str(t["button_fg"]))
-
-        # Style AI Console & Quick Prompt Bar
-        for lbl in (
-            self.agy_lbl_provider,
-            self.agy_lbl_lang,
-            self.agy_lbl_mode,
-            self.agy_lbl_effort,
-            self.agy_lbl_model,
-        ):
-            lbl.configure(font=f_small, bg=str(t["panel_bg"]), fg=str(t["accent"]))
-        for om in (
-            self.agy_provider_menu,
-            self.agy_lang_menu,
-            self.agy_mode_menu,
-            self.agy_effort_menu,
-            self.agy_model_menu,
-        ):
-            om.configure(
-                font=f_small,
-                bg=str(t["button_bg"]),
-                fg=str(t["button_fg"]),
-                highlightbackground=str(t["accent"]),
-            )
-        for chk in (self.agy_chk_ctx, self.agy_chk_cont, self.agy_chk_apply, self.agy_chk_watch):
-            chk.configure(
-                font=f_small,
-                bg=str(t["panel_bg"]),
-                fg=str(t["ink"]),
-                selectcolor=str(t["editor_bg"]),
-                activebackground=str(t["panel_bg"]),
-                activeforeground=str(t["accent_bright"]),
-            )
-        self.agy_chat_text.configure(
-            font=f_code,
-            bg=str(t["editor_bg"]),
-            fg=str(t["ink"]),
-            insertbackground=str(t["accent_bright"]),
-        )
-        for abtn in (
-            self.btn_agy_setup_tab,
-            self.btn_agy_term,
-            self.btn_agy_clear,
-            self.btn_agy_apply,
-            self.btn_agy_quick_setup,
-        ):
-            abtn.configure(font=f_btn, bg=str(t["button_bg"]), fg=str(t["button_fg"]))
-        for green_btn in (self.btn_agy_apply_run, self.btn_agy_send):
-            green_btn.configure(font=f_btn, bg=str(t["success"]), fg="#000000")
-
-        self.lbl_agy_prompt.configure(font=f_hdr, bg=str(t["panel_bg"]), fg=str(t["accent_bright"]))
-        self.agy_prompt_entry.configure(
-            font=f_code,
-            bg=str(t["input_bg"]),
-            fg=str(t["input_fg"]),
-            insertbackground=str(t["input_fg"]),
-            highlightbackground=str(t["accent"]),
-        )
-
-        # Style Symbols Tab
-        self.pane_symbols.configure(bg=str(t["paper"]))
-        self.sym_bar.configure(bg=str(t["panel_bg"]), highlightbackground=str(t["accent"]))
-        self.sym_title_lbl.configure(font=f_hdr, bg=str(t["panel_bg"]), fg=str(t["accent"]))
-        self.sym_filter_lbl.configure(font=f_small, bg=str(t["panel_bg"]), fg=str(t["accent"]))
-        self.sym_filter_entry.configure(
-            font=f_code,
-            bg=str(t["input_bg"]),
-            fg=str(t["input_fg"]),
-            insertbackground=str(t["input_fg"]),
-            highlightbackground=str(t["accent"]),
-        )
-        for sbtn in (self.btn_sym_refresh, self.btn_sym_copy, self.btn_sym_export, self.btn_sym_sync_mon):
-            sbtn.configure(font=f_small, bg=str(t["button_bg"]), fg=str(t["button_fg"]))
-        self.sym_wrap.configure(bg=str(t["editor_bg"]), highlightbackground=str(t["accent"]))
         self.symbols_listbox.configure(
-            font=f_code,
-            bg=str(t["editor_bg"]),
-            fg=str(t["ink"]),
-            selectbackground=str(t["button_bg"]),
-            selectforeground=str(t["button_fg"]),
+            font=f_code, bg=ed_bg, fg=ed_fg,
+            selectbackground=sel_bg, selectforeground=sel_fg,
         )
 
-        # Configure Syntax Highlighting Tags
         self._configure_syntax_tags()
         self._highlight_asm_editor()
         self._highlight_py_editor()
-
-        # Bottom Status & Deck
-        self.deck_canvas.configure(bg=str(t["panel_bg"]))
-        self.prompt_lbl.configure(font=f_small, bg=str(t["panel_bg"]), fg=str(t["ink"]))
-        self.credits_hint_lbl.configure(font=f_small, bg=str(t["panel_bg"]), fg=str(t["accent"]))
-
+        self._update_language_button_styles()
+        self._refresh_agy_badge(self.agy_status)
+        self._sync_build_format_button()
+        self._sync_menu_drawer()
+        self._last_file_tab_sig = None
+        self._render_file_tab_bar()
         self._sync_editor_display()
-        self._update_tab_button_styles()
-        self._draw_border_and_divider()
-        self._draw_bottom_deck()
 
     def toggle_menu_category(self, category: str) -> None:
         """Toggle a single compact submenu drawer (or 'all' for the 5-column command deck)."""
@@ -7415,43 +5500,16 @@ class C64StudioApp:
         """Render the top ribbon button states and show/hide the collapsible menu drawer."""
         if not self.root.winfo_exists():
             return
-        t = THEMES[self.current_theme]
-        font_fam = str(t["font_family"])
-        f_btn = (font_fam, 8, "bold")
         open_cat = self._open_menu_category
 
         for hdr_id, hdr_btn in self.col_headers.items():
-            base_lbl = self._col_hdr_base_labels[hdr_id]
-            cat_key = self._col_cat_by_hdr[hdr_id]
-            is_open = open_cat == cat_key or open_cat == "all"
-            glyph = "-" if open_cat == cat_key else "+"
-            if self.is_modern_ui():
-                hdr_btn.configure(text=base_lbl)
-            else:
-                hdr_btn.configure(
-                    text=f"{base_lbl}{glyph}",
-                    font=f_btn,
-                    bg=str(t["button_active_bg"]) if is_open else str(t["panel_bg"]),
-                    fg=str(t["button_active_fg"]) if is_open else str(t["accent_bright"]),
-                    activebackground=str(t["button_active_bg"]),
-                    activeforeground=str(t["button_active_fg"]),
-                )
+            hdr_btn.configure(text=self._col_hdr_base_labels[hdr_id])
 
         all_open = open_cat == "all"
-        if self.is_modern_ui():
-            self.btn_toggle_deck.configure(
-                text="F10-" if all_open else "F10",
-                bootstyle="primary-pill" if all_open else "secondary-outline-pill",
-            )
-        else:
-            self.btn_toggle_deck.configure(
-                text="F10-" if all_open else "F10",
-                font=f_btn,
-                bg=str(t["button_active_bg"]) if all_open else str(t["panel_bg"]),
-                fg=str(t["button_active_fg"]) if all_open else str(t["panel_fg"]),
-                activebackground=str(t["button_active_bg"]),
-                activeforeground=str(t["button_active_fg"]),
-            )
+        self.btn_toggle_deck.configure(
+            text="F10-" if all_open else "F10",
+            bootstyle="primary-pill" if all_open else "secondary-outline-pill",
+        )
 
         if open_cat is None:
             self.menu_bar.pack_forget()
@@ -7521,9 +5579,6 @@ class C64StudioApp:
 
     def _sync_editor_display(self) -> None:
         """Ensure the single-screen workspace displays ONLY the active editor (or toggled ASM view)."""
-        t = THEMES[self.current_theme]
-        font_fam = str(t["font_family"])
-        f_btn = (font_fam, 8, "bold")
         showing_asm = self._is_asm_view_active()
 
         if showing_asm:
@@ -7578,18 +5633,10 @@ class C64StudioApp:
         if self._modern_asm_switch_var is not None:
             self._modern_asm_switch_var.set(bool(is_toggled))
         for toggle_btn, txt_val in ((self.btn_show_asm, show_lbl), (self.btn_asm_focus, top_lbl)):
-            if self.is_modern_ui():
-                toggle_btn.configure(
-                    text=txt_val,
-                    bootstyle="primary-pill" if is_toggled else "primary-outline-pill",
-                )
-            else:
-                toggle_btn.configure(
-                    text=txt_val,
-                    font=f_btn,
-                    bg=str(t["accent"]) if is_toggled else str(t["panel_bg"]),
-                    fg="#000000" if is_toggled else str(t["accent_bright"]),
-                )
+            toggle_btn.configure(
+                text=txt_val,
+                bootstyle="primary-pill" if is_toggled else "primary-outline-pill",
+            )
 
         # Keep Tab 1 title crystal-clear about which single editor is active
         if "tab-asm" in self.tab_buttons:
@@ -7624,119 +5671,68 @@ class C64StudioApp:
         else:
             self.agy_live_bar.pack_forget()
 
-    def _update_tab_button_styles(self) -> None:
-        if self.is_modern_ui():
-            return
-        t = THEMES[self.current_theme]
-        font_fam = str(t["font_family"])
-        for tid, tb in self.tab_buttons.items():
-            is_act = tid == self._active_tab
-            tb.configure(
-                font=(font_fam, 8, "bold"),
-                bg=str(t["button_active_bg"]) if is_act else str(t["panel_bg"]),
-                fg=str(t["button_active_fg"]) if is_act else str(t["panel_fg"]),
-            )
-
     def switch_tab(self, tab_id: str) -> None:
         if tab_id == "tab-editor":
             tab_id = "tab-asm"
         self._active_tab = tab_id
-        if self.is_modern_ui() and self._modern_notebook is not None:
-            if tab_id == "tab-asm":
-                self._sync_editor_display()
-            elif tab_id == "tab-symbols" and not self._loaded_symbols:
-                self.refresh_symbols_panel()
+        if tab_id == "tab-asm":
+            self._sync_editor_display()
+        elif tab_id == "tab-symbols" and not self._loaded_symbols:
+            self.refresh_symbols_panel()
+        if self._modern_notebook is not None:
             target_frame = self._modern_notebook_frames.get(tab_id)
             if target_frame is not None:
                 self._modern_notebook.select(target_frame, notify=False)
-            if self._modern_sidebar is not None and self._modern_sidebar.get() != tab_id:
-                self._modern_sidebar.select(tab_id, notify=False)
-            return
-        for pane in (
-            self.pane_asm,
-            self.pane_log,
-            self.pane_ast,
-            self.pane_hw,
-            self.pane_agy,
-            self.pane_symbols,
-        ):
-            pane.pack_forget()
-        if tab_id == "tab-asm":
-            self._sync_editor_display()
-            self.pane_asm.pack(fill=tk.BOTH, expand=True)
-        elif tab_id == "tab-log":
-            self.pane_log.pack(fill=tk.BOTH, expand=True)
-        elif tab_id == "tab-ast":
-            self.pane_ast.pack(fill=tk.BOTH, expand=True)
-        elif tab_id == "tab-hw":
-            self.pane_hw.pack(fill=tk.BOTH, expand=True)
-        elif tab_id == "tab-agy":
-            self.pane_agy.pack(fill=tk.BOTH, expand=True)
-        elif tab_id == "tab-symbols":
-            if not self._loaded_symbols:
-                self.refresh_symbols_panel()
-            self.pane_symbols.pack(fill=tk.BOTH, expand=True)
-        self._update_tab_button_styles()
+        if self._modern_sidebar is not None and self._modern_sidebar.get() != tab_id:
+            self._modern_sidebar.select(tab_id, notify=False)
 
     # -----------------------------------------------------------------------
     # Syntax Highlighting, Line Numbers & 6502 ASM Editor Power Features
     # -----------------------------------------------------------------------
 
     def _configure_syntax_tags(self) -> None:
-        if self.is_modern_ui() and self._modern_palette:
-            mt = self._modern_palette
-            is_dark = bool(mt.get("is_dark", True))
-            syn = (
-                {
-                    "opcode": "#60a5fa",
-                    "directive": "#c084fc",
-                    "number": "#fbbf24",
-                    "label": "#34d399",
-                    "hardware": "#22d3ee",
-                    "string": "#f472b6",
-                    "comment": "#94a3b8",
-                    "find_bg": str(mt["accent"]),
-                    "find_fg": "#000000",
-                    "edit_bg": "#1e3a5f",
-                    "edit_fg": "#e2e8f0",
-                }
-                if is_dark
-                else {
-                    "opcode": "#1d4ed8",
-                    "directive": "#7c3aed",
-                    "number": "#b45309",
-                    "label": "#047857",
-                    "hardware": "#0e7490",
-                    "string": "#be185d",
-                    "comment": "#64748b",
-                    "find_bg": str(mt["accent"]),
-                    "find_fg": "#ffffff",
-                    "edit_bg": "#dbeafe",
-                    "edit_fg": "#0f172a",
-                }
-            )
-            for widget in (self.asm_text, self.py_text):
-                widget.tag_configure("opcode", foreground=syn["opcode"])
-                widget.tag_configure("directive", foreground=syn["directive"])
-                widget.tag_configure("number", foreground=syn["number"])
-                widget.tag_configure("label", foreground=syn["label"])
-                widget.tag_configure("hardware", foreground=syn["hardware"])
-                widget.tag_configure("string", foreground=syn["string"])
-                widget.tag_configure("comment", foreground=syn["comment"])
-                widget.tag_configure("find_match", background=syn["find_bg"], foreground=syn["find_fg"])
-                widget.tag_configure("agy_edit_line", background=syn["edit_bg"], foreground=syn["edit_fg"])
-            return
-        t = THEMES[self.current_theme]
+        mt = self._modern_palette or {}
+        is_dark = bool(mt.get("is_dark", True))
+        accent = str(mt.get("accent", "#60a5fa"))
+        syn = (
+            {
+                "opcode": "#60a5fa",
+                "directive": "#c084fc",
+                "number": "#fbbf24",
+                "label": "#34d399",
+                "hardware": "#22d3ee",
+                "string": "#f472b6",
+                "comment": "#94a3b8",
+                "find_bg": accent,
+                "find_fg": "#000000",
+                "edit_bg": "#1e3a5f",
+                "edit_fg": "#e2e8f0",
+            }
+            if is_dark
+            else {
+                "opcode": "#1d4ed8",
+                "directive": "#7c3aed",
+                "number": "#b45309",
+                "label": "#047857",
+                "hardware": "#0e7490",
+                "string": "#be185d",
+                "comment": "#64748b",
+                "find_bg": accent,
+                "find_fg": "#ffffff",
+                "edit_bg": "#dbeafe",
+                "edit_fg": "#0f172a",
+            }
+        )
         for widget in (self.asm_text, self.py_text):
-            widget.tag_configure("opcode", foreground=str(t["syn_opcode"]))
-            widget.tag_configure("directive", foreground=str(t["syn_directive"]))
-            widget.tag_configure("number", foreground=str(t["syn_number"]))
-            widget.tag_configure("label", foreground=str(t["syn_label"]))
-            widget.tag_configure("hardware", foreground=str(t["syn_hardware"]))
-            widget.tag_configure("string", foreground=str(t["syn_string"]))
-            widget.tag_configure("comment", foreground=str(t["syn_comment"]))
-            widget.tag_configure("find_match", background=str(t["accent"]), foreground="#000000")
-            widget.tag_configure("agy_edit_line", background="#2A5866", foreground=str(t["accent_bright"]))
+            widget.tag_configure("opcode", foreground=syn["opcode"])
+            widget.tag_configure("directive", foreground=syn["directive"])
+            widget.tag_configure("number", foreground=syn["number"])
+            widget.tag_configure("label", foreground=syn["label"])
+            widget.tag_configure("hardware", foreground=syn["hardware"])
+            widget.tag_configure("string", foreground=syn["string"])
+            widget.tag_configure("comment", foreground=syn["comment"])
+            widget.tag_configure("find_match", background=syn["find_bg"], foreground=syn["find_fg"])
+            widget.tag_configure("agy_edit_line", background=syn["edit_bg"], foreground=syn["edit_fg"])
 
     def _highlight_asm_editor(self) -> None:
         import bisect
@@ -8478,7 +6474,7 @@ class C64StudioApp:
     def _update_language_button_styles(self) -> None:
         is_sid = self.file_kind in ("sid", "song")
         is_basic = self.file_mode == "basic"
-        if self.is_modern_ui() and self._modern_lang_seg is not None:
+        if self._modern_lang_seg is not None:
             if is_sid:
                 lbl = "SID"
             elif is_basic:
@@ -8491,28 +6487,6 @@ class C64StudioApp:
                 lbl = "PY"
             if self._modern_lang_seg.get() != lbl:
                 self._modern_lang_seg.set(lbl, notify=False)
-            return
-        t = THEMES[self.current_theme]
-        font_fam = str(t["font_family"])
-        for lc, btn in self.lang_buttons.items():
-            is_act = (lc == self.file_mode) and not (is_sid and lc == "asm")
-            btn.configure(
-                font=(font_fam, 8, "bold"),
-                bg=str(t["button_active_bg"]) if is_act else str(t["panel_bg"]),
-                fg=str(t["button_active_fg"]) if is_act else str(t["panel_fg"]),
-            )
-        if hasattr(self, "btn_lang_basic"):
-            self.btn_lang_basic.configure(
-                font=(font_fam, 8, "bold"),
-                bg=str(t["button_active_bg"]) if is_basic else str(t["panel_bg"]),
-                fg=str(t["button_active_fg"]) if is_basic else str(t["panel_fg"]),
-            )
-        if hasattr(self, "btn_lang_sid"):
-            self.btn_lang_sid.configure(
-                font=(font_fam, 8, "bold"),
-                bg=str(t["button_active_bg"]) if is_sid else str(t["panel_bg"]),
-                fg=str(t["button_active_fg"]) if is_sid else str(t["panel_fg"]),
-            )
 
     def action_toggle_asm_focus(self) -> None:
         """Toggle between the primary coding editor (Python/C/Def) and the 6502 ASM view."""
@@ -8641,118 +6615,19 @@ class C64StudioApp:
         self._update_mode_badge()
 
     # -----------------------------------------------------------------------
-    # Outer VIC-II Border, Rainbow Strip & Bottom DMA Deck Drawing
+    # Status Bar Busy Indicator & Animation Loop
     # -----------------------------------------------------------------------
 
-    def _on_border_resize(self, event) -> None:
-        if self.border_canvas is None or not self.border_canvas.winfo_exists():
-            return
-        pad = 18
-        w = max(320, event.width - pad * 2)
-        h = max(240, event.height - pad * 2)
-        self.border_canvas.coords(self.screen_window_id, pad, pad)
-        self.border_canvas.itemconfigure(self.screen_window_id, width=w, height=h)
-        self._draw_border_and_divider()
-
-    def _draw_border_and_divider(self) -> None:
-        if self.is_modern_ui() or self.border_canvas is None or self.divider_canvas is None:
-            return
-        t = THEMES[self.current_theme]
-        self.border_canvas.delete("border_stripes")
-        w = max(self.border_canvas.winfo_width(), 1024)
-        h = max(self.border_canvas.winfo_height(), 768)
-
-        if self._border_busy:
-            palette = list(t["border_active_1"]) if (self._anim_tick % 2 == 0) else list(t["border_active_2"])
-            stripe_h = 8
-            for y in range(0, h, stripe_h):
-                color = palette[(self._anim_tick + (y // stripe_h)) % len(palette)]
-                self.border_canvas.create_rectangle(
-                    0, y, w, y + stripe_h, fill=color, outline="", tags="border_stripes"
-                )
-            self.border_canvas.tag_lower("border_stripes")
-        else:
-            self.border_canvas.configure(bg=str(t["border_idle"]))
-
-        self.divider_canvas.delete("all")
-        dw = max(self.divider_canvas.winfo_width(), 960)
-        rainbow = list(t["rainbow"])
-        seg_w = dw / len(rainbow)
-        for i, col in enumerate(rainbow):
-            self.divider_canvas.create_rectangle(
-                i * seg_w, 0, (i + 1) * seg_w, 5, fill=col, outline=""
-            )
-
     def _draw_bottom_deck(self) -> None:
-        if self.is_modern_ui() or self.deck_canvas is None:
-            if self._modern_busy_badge is not None and self._modern_busy_badge.winfo_exists():
-                badge_style = "primary" if self._border_busy else "secondary"
-                self._modern_busy_badge.set_text(self._busy_phase[:36], bootstyle=badge_style)
-            return
-        t = THEMES[self.current_theme]
-        c = self.deck_canvas
-        c.delete("all")
-        w = max(c.winfo_width(), 900)
-        h = 30
-        font_fam = str(t["font_family"])
-
-        cas_img = self._deck_cas_badge_img or self._cassette_badge_img
-        c64_img = self._deck_c64_badge_img or self._c64_badge_img
-        if cas_img is not None:
-            c.create_image(26, h // 2, image=cas_img)
-        if c64_img is not None:
-            c.create_image(w - 30, h // 2, image=c64_img)
-
-        bar_x1 = 60
-        bar_x2 = w - 66
-        bar_y1 = 4
-        bar_y2 = 26
-        bar_w = max(40, bar_x2 - bar_x1)
-
-        c.create_rectangle(
-            bar_x1, bar_y1, bar_x2, bar_y2,
-            outline=str(t["accent_bright"]), width=1, fill=str(t["bar_bg"])
-        )
-
-        num_blocks = 28
-        gap = 3
-        block_w = (bar_w - 8 - (num_blocks - 1) * gap) / num_blocks
-        filled = int(round(self._busy_progress * num_blocks))
-
-        for b in range(num_blocks):
-            bx1 = bar_x1 + 4 + b * (block_w + gap)
-            bx2 = bx1 + block_w
-            if b < filled:
-                if self._border_busy and (b + self._anim_tick) % 6 == 0:
-                    col = str(t["accent_bright"])
-                else:
-                    col = str(t["bar_fg"]) if (b % 2 == 0) else str(t["bar_alt"])
-                c.create_rectangle(bx1, bar_y1 + 3, bx2, bar_y2 - 3, fill=col, outline="")
-            else:
-                c.create_rectangle(bx1, bar_y1 + 3, bx2, bar_y2 - 3, fill="#0D0826", outline="")
-
-        badge_txt = f" {self._busy_phase} "
-        tid = c.create_text(
-            (bar_x1 + bar_x2) / 2,
-            (bar_y1 + bar_y2) / 2,
-            text=badge_txt,
-            font=(font_fam, 8, "bold"),
-            fill=str(t["accent_bright"]),
-        )
-        bbox = c.bbox(tid)
-        if bbox:
-            bg_id = c.create_rectangle(
-                bbox[0] - 8, bar_y1 + 2, bbox[2] + 8, bar_y2 - 2,
-                fill="#000000", outline=str(t["accent"])
-            )
-            c.tag_lower(bg_id, tid)
+        if self._modern_busy_badge is not None and self._modern_busy_badge.winfo_exists():
+            badge_style = "primary" if self._border_busy else "secondary"
+            self._modern_busy_badge.set_text(self._busy_phase[:36], bootstyle=badge_style)
 
     def _pulse_raster_border(self, phase_label: str, duration_ms: int = 420) -> None:
-        """Flash authentic C64 VIC-II raster bars on the outer border during build/DMA actions."""
+        """Highlight the status-bar activity badge during build/DMA operations."""
         self._border_busy = True
         self._busy_phase = phase_label
         self._busy_progress = 1.0
-        self._draw_border_and_divider()
         self._draw_bottom_deck()
 
         def _stop_busy():
@@ -8760,7 +6635,6 @@ class C64StudioApp:
                 return
             self._border_busy = False
             self._busy_phase = "READY // DMA LINK IDLE"
-            self._draw_border_and_divider()
             self._draw_bottom_deck()
 
         self.root.after(duration_ms, _stop_busy)
@@ -8769,7 +6643,6 @@ class C64StudioApp:
         if not self.root.winfo_exists():
             return
         self._anim_tick = (self._anim_tick + 1) % 10000
-        t = THEMES[self.current_theme]
 
         if self._agy_busy:
             elapsed_s = max(0, int(time.monotonic() - getattr(self, "_agy_started_at", time.monotonic())))
@@ -8786,25 +6659,19 @@ class C64StudioApp:
         else:
             self._last_agy_tick_sec = -1
         if self._border_busy:
-            self._draw_border_and_divider()
             self._draw_bottom_deck()
-        base_text = getattr(self, "_last_status_message", str(t["ready_prompt"]))
+        base_text = getattr(self, "_last_status_message", "READY.")
         display_status = base_text if len(base_text) <= 54 else f"{base_text[:51]}..."
-        if self.is_modern_ui():
-            new_prompt = display_status
-        else:
-            cursor_char = "█" if (self._anim_tick // 5) % 2 == 0 else " "
-            new_prompt = f"{display_status} {cursor_char}"
-        if new_prompt != getattr(self, "_last_prompt_lbl_text", ""):
-            self._last_prompt_lbl_text = new_prompt
-            self.prompt_lbl.configure(text=new_prompt)
+        if display_status != getattr(self, "_last_prompt_lbl_text", ""):
+            self._last_prompt_lbl_text = display_status
+            self.prompt_lbl.configure(text=display_status)
         if getattr(self, "_in_mainloop", False) and (self._anim_tick % 10 == 0):
             self._poll_external_cli_activity()
 
         self.root.after(80, self._tick_animation)
 
     def notify(self, message: str, severity: str = "information", title: str = "") -> None:
-        """Display status notification in the C64 READY prompt bar and bottom deck."""
+        """Display status notification in the Studio status bar."""
         prefix = "READY."
         if severity == "error":
             prefix = "?SYNTAX/BUILD ERROR:"
@@ -8818,9 +6685,8 @@ class C64StudioApp:
                 if len(self._last_status_message) <= 54
                 else f"{self._last_status_message[:51]}..."
             )
-            prompt_val = display_status if self.is_modern_ui() else f"{display_status} █"
-            self._last_prompt_lbl_text = prompt_val
-            self.prompt_lbl.configure(text=prompt_val)
+            self._last_prompt_lbl_text = display_status
+            self.prompt_lbl.configure(text=display_status)
             self._draw_bottom_deck()
 
     def show_completion_popup(
@@ -8832,7 +6698,7 @@ class C64StudioApp:
         severity: str = "success",
         force_show: bool = False,
     ) -> Optional[tk.Toplevel]:
-        """Display a theme-aware completion popup with an OK button to dismiss.
+        """Display a completion popup with an OK button to dismiss.
 
         Automatically records ``self._last_completion_popup`` for verification and renders the
         popup window during interactive desktop sessions (or when ``force_show=True``).
@@ -8851,32 +6717,15 @@ class C64StudioApp:
             except tk.TclError:
                 pass
 
-        modern = self.is_modern_ui()
-        theme = THEMES.get(self.current_theme) or next(iter(THEMES.values()))
-        if modern:
-            bg = "#0F172A"
-            card = "#1E293B"
-            border = "#334155"
-            fg = "#F8FAFC"
-            muted = "#94A3B8"
-            accent = "#EF4444" if severity == "error" else ("#F59E0B" if severity == "warning" else "#10B981")
-            btn_bg = "#2563EB" if severity != "error" else "#DC2626"
-            btn_fg = "#FFFFFF"
-            ui_font = "Segoe UI" if os.name == "nt" else "DejaVu Sans"
-        else:
-            bg = str(theme.get("border_idle", "#70A4B2"))
-            card = str(theme.get("paper", "#352879"))
-            border = str(theme.get("accent", "#B8C76F"))
-            fg = str(theme.get("ink", "#70A4B2"))
-            muted = str(theme.get("gutter_fg", "#6C5EB5"))
-            accent = str(
-                theme.get("danger", "#9A6759")
-                if severity == "error"
-                else (theme.get("warning", "#B8C76F") if severity == "warning" else theme.get("success", "#9AD284"))
-            )
-            btn_bg = str(theme.get("button_bg", "#70A4B2"))
-            btn_fg = str(theme.get("button_fg", "#352879"))
-            ui_font = getattr(self, "font_family", "Consolas")
+        bg = "#0F172A"
+        card = "#1E293B"
+        border = "#334155"
+        fg = "#F8FAFC"
+        muted = "#94A3B8"
+        accent = "#EF4444" if severity == "error" else ("#F59E0B" if severity == "warning" else "#10B981")
+        btn_bg = "#2563EB" if severity != "error" else "#DC2626"
+        btn_fg = "#FFFFFF"
+        ui_font = "Segoe UI" if os.name == "nt" else "DejaVu Sans"
 
         dlg = tk.Toplevel(self.root)
         dlg.title(title)
@@ -8888,8 +6737,8 @@ class C64StudioApp:
         outer = tk.Frame(
             dlg,
             bg=card,
-            highlightbackground=accent if not modern else border,
-            highlightthickness=2 if not modern else 1,
+            highlightbackground=border,
+            highlightthickness=1,
         )
         outer.pack(fill="both", expand=True, padx=14, pady=14)
         inner = tk.Frame(outer, bg=card)
@@ -8898,7 +6747,7 @@ class C64StudioApp:
         badge_icon = "✗" if severity == "error" else ("!" if severity == "warning" else "✓")
         tk.Label(
             inner,
-            text=f"{badge_icon}  {title.upper() if not modern else title}",
+            text=f"{badge_icon}  {title}",
             bg=card,
             fg=accent,
             font=(ui_font, 12, "bold"),
@@ -8922,7 +6771,7 @@ class C64StudioApp:
                 text=detail,
                 bg=card,
                 fg=muted,
-                font=("Consolas", 9) if (modern and os.name == "nt") else (ui_font, 9),
+                font=("Consolas", 9) if os.name == "nt" else (ui_font, 9),
                 justify="left",
                 wraplength=440,
                 anchor="w",
@@ -9059,6 +6908,7 @@ class C64StudioApp:
         self.root.bind("<Shift-F7>", lambda _e: self.action_compile_crt())
         self.root.bind("<Shift-F8>", lambda _e: self.action_quit())
         self.root.bind("<Shift-F9>", lambda _e: self.action_compile_d64())
+        self.root.bind("<Shift-F9>", lambda _e: self.action_open_load_screen_studio())
         self.root.bind("<Shift-F10>", lambda _e: self.action_open_sprite_studio())
         self.root.bind("<Shift-F11>", lambda _e: self.action_validation_report())
         self.root.bind("<Shift-F12>", lambda _e: self.action_focus_agy_prompt())
@@ -9204,18 +7054,11 @@ class C64StudioApp:
 
     def check_bridge_status(self, notify_user: bool = False) -> None:
         """Poll C64U hardware reachability in a background thread."""
-        t = THEMES[self.current_theme]
         if self.root.winfo_exists():
-            if self.is_modern_ui():
-                self.bridge_status_lbl.configure(
-                    text=f"● C64U: PING ({self.client.host})...",
-                    bootstyle="warning-subtle-pill",
-                )
-            else:
-                self.bridge_status_lbl.configure(
-                    text=f"● C64U: PING ({self.client.host})...",
-                    fg=str(t["warning"]),
-                )
+            self.bridge_status_lbl.configure(
+                text=f"● C64U: PING ({self.client.host})...",
+                bootstyle="warning-subtle-pill",
+            )
 
         def _worker():
             try:
@@ -9234,30 +7077,18 @@ class C64StudioApp:
                         return
                     self.last_firmware_status = fw
                     if fw.is_below_recommended:
-                        if self.is_modern_ui():
-                            self.bridge_status_lbl.configure(
-                                text=f"! C64U: v{ver} (<1.2.1)",
-                                bootstyle="warning-subtle-pill",
-                            )
-                        else:
-                            self.bridge_status_lbl.configure(
-                                text=f"! C64U: v{ver} (<1.2.1)",
-                                fg=str(THEMES[self.current_theme]["warning"]),
-                            )
+                        self.bridge_status_lbl.configure(
+                            text=f"! C64U: v{ver} (<1.2.1)",
+                            bootstyle="warning-subtle-pill",
+                        )
                         self._write_log(f"⚠ {fw.warning_message}")
                         if notify_user:
                             self.notify(f"C64U FW {ver} < 1.2.1 — UPDATE RECOMMENDED", severity="warning")
                     else:
-                        if self.is_modern_ui():
-                            self.bridge_status_lbl.configure(
-                                text=f"● C64U: ONLINE ({ver})",
-                                bootstyle="success-subtle-pill",
-                            )
-                        else:
-                            self.bridge_status_lbl.configure(
-                                text=f"● C64U: ONLINE ({ver})",
-                                fg=str(THEMES[self.current_theme]["success"]),
-                            )
+                        self.bridge_status_lbl.configure(
+                            text=f"● C64U: ONLINE ({ver})",
+                            bootstyle="success-subtle-pill",
+                        )
                         if notify_user:
                             self._write_log(f"✓ C64U ONLINE: Version {ver} (http://{self.client.host}:{self.client.port})")
                             self.notify(f"C64U ONLINE ({ver})")
@@ -9270,16 +7101,10 @@ class C64StudioApp:
                 def _err(exc=exc):     # Python deletes `exc` when this except block ends
                     if not self.root.winfo_exists():
                         return
-                    if self.is_modern_ui():
-                        self.bridge_status_lbl.configure(
-                            text=f"○ C64U: OFFLINE ({self.client.host})",
-                            bootstyle="danger-subtle-pill",
-                        )
-                    else:
-                        self.bridge_status_lbl.configure(
-                            text=f"○ C64U: OFFLINE ({self.client.host})",
-                            fg=str(THEMES[self.current_theme]["danger"]),
-                        )
+                    self.bridge_status_lbl.configure(
+                        text=f"○ C64U: OFFLINE ({self.client.host})",
+                        bootstyle="danger-subtle-pill",
+                    )
                     if notify_user:
                         self._write_log(f"✗ C64U OFFLINE at http://{self.client.host}:{self.client.port} ({exc})")
                         self.notify(f"C64U OFFLINE ({self.client.host})", severity="warning")
@@ -9294,7 +7119,7 @@ class C64StudioApp:
         elif notify_user:
             self.bridge_status_lbl.configure(
                 text=f"● C64U: PING ({self.client.host})...",
-                fg=str(t["warning"]),
+                bootstyle="warning-subtle-pill",
             )
             self._write_log(f"Ping C64U at http://{self.client.host}:{self.client.port}...")
 
@@ -9592,11 +7417,6 @@ class C64StudioApp:
         if self.file_tab_bar.winfo_manager() != "pack":
             self.file_tab_bar.pack(fill=tk.X, pady=(0, 3), before=self.left_hdr_bar)
 
-        t = THEMES[self.current_theme]
-        font_fam = str(t["font_family"])
-        f_tab = (font_fam, 8, "bold")
-        f_close = (font_fam, 7, "bold")
-
         dirty_cnt = sum(1 for tab in self.open_tabs if tab.is_dirty)
         if dirty_cnt > 0:
             self.btn_save_all_tabs.configure(
@@ -9610,101 +7430,36 @@ class C64StudioApp:
         for tab in self.open_tabs:
             is_act = tab.tab_id == self.active_file_tab_id
             is_dirty = tab.is_dirty
-            if self.is_modern_ui():
-                chip = mtk.Frame(self.file_tabs_inner, surface_role="surface_alt")
-                chip.pack(side=tk.LEFT, padx=(0, 6), pady=1)
-                if is_act and is_dirty:
-                    pill_style = "warning-pill"
-                elif is_act:
-                    pill_style = "primary-pill"
-                elif is_dirty:
-                    pill_style = "warning-outline-pill"
-                else:
-                    pill_style = "secondary-subtle-pill"
-                btn_lbl = StudioButton(
-                    chip,
-                    text=tab.display_name(),
-                    command=lambda tid=tab.tab_id: self.switch_file_tab(tid),
-                    bootstyle=pill_style,
-                    height=26,
-                    padx=10,
-                )
-                btn_lbl.pack(side=tk.LEFT, anchor="center")
-                btn_lbl.bind("<Button-2>", lambda _e, tid=tab.tab_id: self.close_file_tab(tid))
-                self.file_tab_buttons[tab.tab_id] = btn_lbl
-
-                btn_close = StudioCloseButton(
-                    chip,
-                    command=lambda tid=tab.tab_id: self.close_file_tab(tid),
-                    size=26,
-                    surface_role="surface_alt",
-                )
-                btn_close.pack(side=tk.LEFT, anchor="center", padx=(2, 0))
-                self.file_tab_close_buttons[tab.tab_id] = btn_close
-                continue
-
+            chip = mtk.Frame(self.file_tabs_inner, surface_role="surface_alt")
+            chip.pack(side=tk.LEFT, padx=(0, 6), pady=1)
             if is_act and is_dirty:
-                chip_bg = str(t["warning"])
-                chip_fg = "#000000"
-                border_col = str(t["accent_bright"])
+                pill_style = "warning-pill"
             elif is_act:
-                chip_bg = str(t["button_active_bg"])
-                chip_fg = str(t["button_active_fg"])
-                border_col = str(t["accent_bright"])
+                pill_style = "primary-pill"
             elif is_dirty:
-                chip_bg = str(t["editor_bg"])
-                chip_fg = str(t["warning"])
-                border_col = str(t["warning"])
+                pill_style = "warning-outline-pill"
             else:
-                chip_bg = str(t["editor_bg"])
-                chip_fg = str(t["ink"])
-                border_col = str(t["button_bg"])
-
-            chip = tk.Frame(
-                self.file_tabs_inner,
-                bg=chip_bg,
-                highlightthickness=1,
-                highlightbackground=border_col,
-            )
-            chip.pack(side=tk.LEFT, padx=(0, 4), pady=1)
-
-            btn_lbl = tk.Button(
+                pill_style = "secondary-subtle-pill"
+            btn_lbl = StudioButton(
                 chip,
                 text=tab.display_name(),
                 command=lambda tid=tab.tab_id: self.switch_file_tab(tid),
-                font=f_tab,
-                bg=chip_bg,
-                fg=chip_fg,
-                activebackground=str(t["button_active_bg"]),
-                activeforeground=str(t["warning"]) if is_dirty else str(t["button_active_fg"]),
-                relief=tk.FLAT,
-                bd=0,
-                padx=7,
-                pady=2,
-                cursor="hand2",
+                bootstyle=pill_style,
+                height=26,
+                padx=10,
             )
-            btn_lbl.pack(side=tk.LEFT)
+            btn_lbl.pack(side=tk.LEFT, anchor="center")
             btn_lbl.bind("<Button-2>", lambda _e, tid=tab.tab_id: self.close_file_tab(tid))
-
-            btn_x = tk.Button(
-                chip,
-                text="x",
-                command=lambda tid=tab.tab_id: self.close_file_tab(tid),
-                font=f_close,
-                bg=chip_bg,
-                fg=str(t["panel_fg"]) if not is_act else str(t["button_active_fg"]),
-                activebackground=str(t["danger"]),
-                activeforeground="#FFFFFF",
-                relief=tk.FLAT,
-                bd=0,
-                padx=4,
-                pady=2,
-                cursor="hand2",
-            )
-            btn_x.pack(side=tk.LEFT)
-
             self.file_tab_buttons[tab.tab_id] = btn_lbl
-            self.file_tab_close_buttons[tab.tab_id] = btn_x
+
+            btn_close = StudioCloseButton(
+                chip,
+                command=lambda tid=tab.tab_id: self.close_file_tab(tid),
+                size=26,
+                surface_role="surface_alt",
+            )
+            btn_close.pack(side=tk.LEFT, anchor="center", padx=(2, 0))
+            self.file_tab_close_buttons[tab.tab_id] = btn_close
 
     def switch_file_tab(self, tab_id: str) -> bool:
         """Switch the active IDE editor view to `tab_id`, preserving edits in all open tabs."""
@@ -10084,27 +7839,14 @@ class C64StudioApp:
         """Update the top-ribbon `OUT:` build target button label and active highlight."""
         if not hasattr(self, "btn_build_format"):
             return
-        t = THEMES[self.current_theme]
-        font_fam = str(t["font_family"])
-        f_btn = (font_fam, 8, "bold")
         cur = self.build_format_var.get()
         short_map = {code: short for code, short, _title, _desc in BUILD_OUTPUT_OPTIONS}
         short_lbl = short_map.get(cur, ".PRG")
         is_extra = cur != "prg"
-        if self.is_modern_ui():
-            self.btn_build_format.configure(
-                text=f"OUT: {short_lbl}",
-                bootstyle="info-pill" if is_extra else "info-outline-pill",
-            )
-        else:
-            self.btn_build_format.configure(
-                text=f"OUT: {short_lbl}",
-                font=f_btn,
-                bg=str(t["button_active_bg"]) if is_extra else str(t["button_bg"]),
-                fg=str(t["button_active_fg"]) if is_extra else str(t["accent_bright"]),
-                activebackground=str(t["button_active_bg"]),
-                activeforeground=str(t["button_active_fg"]),
-            )
+        self.btn_build_format.configure(
+            text=f"OUT: {short_lbl}",
+            bootstyle="info-pill" if is_extra else "info-outline-pill",
+        )
 
     def set_build_format(self, fmt_code: str, notify_user: bool = False) -> None:
         """Select the build output packaging target (`prg`, `tap`, `hypertap`, `d64`, or `all`)."""
@@ -11135,7 +8877,7 @@ class C64StudioApp:
         self._last_prompt_modal = modal
         modal.show_tk(
             self,
-            THEMES[self.current_theme],
+            None,
             callback=lambda name: self._create_game(name) if name else None,
             center_fn=center_popup,
         )
@@ -11162,7 +8904,7 @@ class C64StudioApp:
         self._last_prompt_modal = modal
         modal.show_tk(
             self,
-            THEMES[self.current_theme],
+            None,
             callback=lambda name: self._create_made_for_u_game(name) if name else None,
             center_fn=center_popup,
         )
@@ -11882,8 +9624,7 @@ class C64StudioApp:
 
     def action_open_presets(self) -> None:
         """Open Preset Demos & Examples Modal styled for the active UI mode (Modern or Retro C64)."""
-        t = THEMES[self.current_theme]
-        ms = ModalStyle(self, t)
+        ms = ModalStyle(self)
         dlg = tk.Toplevel(self.root)
         self._last_presets_dlg = dlg
         ms.configure_window(
@@ -11982,8 +9723,7 @@ class C64StudioApp:
 
     def action_show_help(self) -> None:
         """Open C64 Reference Guide, ASM Editor Shortcuts & Full Font Credits Modal."""
-        t = THEMES[self.current_theme]
-        ms = ModalStyle(self, t)
+        ms = ModalStyle(self)
         dlg = tk.Toplevel(self.root)
         self._last_help_dlg = dlg
         ms.configure_window(
@@ -12375,7 +10115,7 @@ class C64StudioApp:
         self._pulse_raster_border("LAUNCHING SPRITE & ANIMATION STUDIO", 320)
         studio_win = SpriteStudioWindow(
             self,
-            THEMES[self.current_theme],
+            self._modern_palette or {},
             on_send_to_editor=self._load_sprite_studio_code,
             on_scan_game_sprites=self._scan_current_game_sprites,
             on_reinsert_sprite_group=self._reinsert_sprite_group_into_studio,
@@ -12385,6 +10125,28 @@ class C64StudioApp:
         studio_win.show()
         self._write_log("✓ Opened native Python Commodore 64 Sprite & Animation Studio.")
         self.notify("OPENED SPRITE & ANIMATION STUDIO")
+
+    def action_open_load_screen_studio(self) -> None:
+        """Open the native C64U Load Screen Studio (AGY Retro Arcade Illustrator + Koala/Hi-Res Converter)."""
+        from .load_screen_window import LoadScreenStudioWindow
+
+        existing = getattr(self, "_load_screen_studio_window", None)
+        if existing is not None and getattr(existing, "win", None) is not None:
+            try:
+                if existing.win.winfo_exists():
+                    existing.win.deiconify()
+                    existing.win.lift()
+                    existing.win.focus_force()
+                    return
+            except tk.TclError:
+                pass
+
+        self._pulse_raster_border("LAUNCHING LOAD SCREEN STUDIO", 320)
+        ls_win = LoadScreenStudioWindow(self)
+        self._load_screen_studio_window = ls_win
+        ls_win.show()
+        self._write_log("✓ Opened C64U Load Screen Studio (Retro Arcade Illustrator & Koala/Hi-Res Converter).")
+        self.notify("OPENED LOAD SCREEN STUDIO")
 
     # -----------------------------------------------------------------------
     # AI CLI (`agy` & `claude`) Auto-Detection, Setup & Prompting
@@ -12475,39 +10237,18 @@ class C64StudioApp:
             return
         prov = normalize_provider(getattr(self.agy_status, "provider", None) or self._active_provider())
         tag = provider_short_tag(prov)
-        t = THEMES[self.current_theme]
-        f_btn = (str(t["font_family"]), 8, "bold")
         if self.agy_status.installed:
             raw_ver = (self.agy_status.version or "").strip()
-            if raw_ver and raw_ver[0].isdigit():
-                ver_tag = f"v{raw_ver}"
-            else:
-                ver_tag = "READY"
-            if self.is_modern_ui():
-                self.btn_agy_status.configure(
-                    text=f"● {tag} {ver_tag}",
-                    bootstyle="success-subtle-pill",
-                )
-            else:
-                self.btn_agy_status.configure(
-                    text=f"● {tag} {ver_tag}",
-                    font=f_btn,
-                    bg=str(t["success"]),
-                    fg="#000000",
-                )
+            ver_tag = f"v{raw_ver}" if (raw_ver and raw_ver[0].isdigit()) else "READY"
+            self.btn_agy_status.configure(
+                text=f"● {tag} {ver_tag}",
+                bootstyle="success-subtle-pill",
+            )
         else:
-            if self.is_modern_ui():
-                self.btn_agy_status.configure(
-                    text=f"! {tag} SETUP",
-                    bootstyle="warning-subtle-pill",
-                )
-            else:
-                self.btn_agy_status.configure(
-                    text=f"! {tag} SETUP",
-                    font=f_btn,
-                    bg=str(t["warning"]),
-                    fg="#000000",
-                )
+            self.btn_agy_status.configure(
+                text=f"! {tag} SETUP",
+                bootstyle="warning-subtle-pill",
+            )
         if not getattr(self, "_agy_busy", False) and hasattr(self, "btn_agy_send"):
             self.btn_agy_send.configure(text=f"▶ ASK {tag}")
         if hasattr(self, "btn_agy_setup_tab"):
@@ -12552,13 +10293,6 @@ class C64StudioApp:
             if isinstance(self.agy_effort_menu, StudioCombobox):
                 self.agy_effort_menu.set_values(list(valid_efforts))
                 self.agy_effort_menu.configure(state="disabled" if locked else "readonly")
-            else:
-                # Retro OptionMenu
-                m = self.agy_effort_menu["menu"]
-                m.delete(0, tk.END)
-                for eff in valid_efforts:
-                    m.add_command(label=eff, command=lambda v=eff: self.agy_effort_var.set(v))
-                self.agy_effort_menu.configure(state="disabled" if locked else "normal")
         except Exception:
             pass
 
@@ -12958,7 +10692,6 @@ class C64StudioApp:
             True,
             f"▶ {self._agy_status_base} [0s] — Generating directly into {target_lang.upper()} editor...",
         )
-        self._draw_border_and_divider()
         self._draw_bottom_deck()
 
         self._write_agy_chat(f"\n>>> YOU [{target_lang.upper()} -> {tag}]: {user_prompt}")
@@ -13026,7 +10759,6 @@ class C64StudioApp:
             if self.root.winfo_exists():
                 self._set_agy_live_banner(False)
                 self.btn_agy_send.configure(state=tk.NORMAL, text=f"▶ ASK {tag}")
-                self._draw_border_and_divider()
                 self._draw_bottom_deck()
 
             if not saw_delta and res.response_text.strip():

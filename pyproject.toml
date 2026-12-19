@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "c64u-studio"
-version = "0.3.1"
+version = "0.3.3"
 description = "Commodore 64 Ultimate (C64U) Multi-Language IDE, Sprite Studio, and AI Hardware Development Suite for 6502 assembly, C (Oscar64), Python, BASIC, and SID."
 readme = "README.md"
 requires-python = ">=3.10"

@@ -66,7 +66,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-INSTALLER_VERSION = "0.3.1"
+INSTALLER_VERSION = "0.3.3"
 APP_DISPLAY_NAME = "C64U Studio"
 APP_PUBLISHER = "Andrew Thomas (C64U Studio)"
 WINDOWS_UNINSTALL_REG_SUBKEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\C64U-Studio"

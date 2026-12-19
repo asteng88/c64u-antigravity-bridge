@@ -151,6 +151,71 @@ class Canvas:
                     self.put(ox + c, oy + r, colours[ch])
 
 
+def _nearest_palette_idx(r, g, b):
+    best_i, best_d = 0, 1e18
+    for i, (pr, pg, pb) in enumerate(RGB):
+        rm = (r + pr) * 0.5
+        dr, dg, db = r - pr, g - pg, b - pb
+        d = (2.0 + rm / 256.0) * dr * dr + 4.0 * dg * dg + (2.0 + (255.0 - rm) / 256.0) * db * db
+        if d < best_d:
+            best_d = d
+            best_i = i
+    return best_i
+
+
+def blit_image(cv, image_path, dither="bayer", strength=0.65):
+    """Import an external PNG/JPG/WebP artwork onto ``cv`` (160x100 or 160x200) with C64 quantization.
+
+    Uses Pillow + perceptual CIELAB matching when available (C64U Studio's load_screen engine),
+    with a zero-dependency pure-Python PNG fallback so ``koala_tool.py`` stays standalone.
+    """
+    path = pathlib.Path(image_path)
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            rgb = im.convert("RGB").resize((cv.w, cv.h), Image.Resampling.LANCZOS)
+        # Prefer C64U Studio's fast CIELAB dither engine when importable
+        try:
+            sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "src"))
+            from c64u_studio.load_screen import _dither_image_to_indices  # type: ignore
+
+            rows = _dither_image_to_indices(rgb, dither, strength)
+            for y in range(cv.h):
+                cv.px[y] = list(rows[y])
+            return
+        except Exception:
+            px_data = list(rgb.getdata())
+            amp = 38.0 * float(strength) if dither != "none" else 0.0
+            for y in range(cv.h):
+                off = y * cv.w
+                for x in range(cv.w):
+                    r, g, b = px_data[off + x]
+                    if amp > 0:
+                        d = (bayer(x, y) - 0.5) * amp
+                        r = max(0, min(255, int(r + d)))
+                        g = max(0, min(255, int(g + d)))
+                        b = max(0, min(255, int(b + d)))
+                    cv.px[y][x] = _nearest_palette_idx(r, g, b)
+            return
+    except ImportError:
+        pass
+
+    # Pure-Python PNG fallback (zero external dependencies)
+    w, h, px = read_png(path)
+    amp = 38.0 * float(strength) if dither != "none" else 0.0
+    for y in range(cv.h):
+        sy = min(h - 1, int(y * h / cv.h))
+        for x in range(cv.w):
+            sx = min(w - 1, int(x * w / cv.w))
+            (r, g, b), _a = px[sy][sx]
+            if amp > 0:
+                d = (bayer(x, y) - 0.5) * amp
+                r = max(0, min(255, int(r + d)))
+                g = max(0, min(255, int(g + d)))
+                b = max(0, min(255, int(b + d)))
+            cv.px[y][x] = _nearest_palette_idx(r, g, b)
+
+
 # ---------------------------------------------------------------- text
 FONT3 = {
     "A": [".#.", "#.#", "###", "#.#", "#.#"], "C": ["###", "#..", "#..", "#..", "###"],

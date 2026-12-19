@@ -929,7 +929,7 @@ def run_stdio_server():
                         "protocolVersion": "2024-11-05",
                         "serverInfo": {
                             "name": "c64u-studio",
-                            "version": "0.3.1"
+                            "version": "0.3.3"
                         },
                         "capabilities": {
                             "tools": {}

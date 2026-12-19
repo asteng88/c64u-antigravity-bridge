@@ -87,24 +87,7 @@ class UserManualWindow:
             except tk.TclError:
                 pass
 
-        retro_t = getattr(self.parent, "_retro_theme_dict", None)
-        t = retro_t() if callable(retro_t) else {
-            "border_idle": "#6C5EB5",
-            "paper": "#352879",
-            "ink": "#FFFFFF",
-            "accent": "#70A4B2",
-            "accent_bright": "#B8C76F",
-            "panel_bg": "#241B58",
-            "editor_bg": "#1A1342",
-            "input_bg": "#1A1342",
-            "input_fg": "#FFFFFF",
-            "button_bg": "#50459B",
-            "button_fg": "#FFFFFF",
-            "cyan": "#70A4B2",
-            "font_family": "Courier New",
-        }
-        ms = ModalStyle(self.parent, t)
-        modern = ms.is_modern
+        ms = ModalStyle(self.parent)
 
         dlg = tk.Toplevel(self.parent.root)
         self.dlg = dlg
@@ -118,55 +101,36 @@ class UserManualWindow:
 
         ms.configure_window(
             dlg,
-            title="C64U Studio — Complete User Manual"
-            if modern
-            else "C64U STUDIO // COMPLETE USER MANUAL",
+            title="C64U Studio — Complete User Manual",
             geometry=f"{win_w}x{win_h}",
             minsize=(820, 560),
         )
         dlg._preferred_size = (win_w, win_h)
 
-        # Colors & fonts
-        if modern and HAS_MODERNTTK:
-            pal = mtk.ThemeManager.instance().palette
-            bg_main = pal.bg
-            bg_surface = pal.surface
-            bg_alt = pal.surface_alt
-            fg_text = pal.fg
-            fg_muted = pal.fg_muted
-            fg_accent = pal.primary
-            fg_h2 = pal.info
-            fg_code = pal.success
-            border_col = pal.border
-            body_font = (default_ui_font(), 10)
-            mono_font = (default_mono_font(), 9)
-        else:
-            bg_main = str(t["paper"])
-            bg_surface = str(t["panel_bg"])
-            bg_alt = str(t["editor_bg"])
-            fg_text = str(t["ink"])
-            fg_muted = str(t.get("panel_fg", t["cyan"]))
-            fg_accent = str(t["accent_bright"])
-            fg_h2 = str(t["cyan"])
-            fg_code = str(t["accent_bright"])
-            border_col = str(t["accent"])
-            ff = str(t.get("font_family", "Courier New"))
-            body_font = (ff, 9)
-            mono_font = (ff, 9)
+        pal = mtk.ThemeManager.instance().palette
+        bg_main = pal.bg
+        bg_surface = pal.surface
+        bg_alt = pal.surface_alt
+        fg_text = pal.fg
+        fg_muted = pal.fg_muted
+        fg_accent = pal.primary
+        fg_h2 = pal.info
+        fg_code = pal.success
+        border_col = pal.border
+        body_font = (default_ui_font(), 10)
+        mono_font = (default_mono_font(), 9)
 
         # Header + Search Toolbar
-        pad_x = 16 if modern else 12
+        pad_x = 16
         top_bar = ms.frame(dlg, surface="bg")
         top_bar.pack(fill=tk.X, padx=pad_x, pady=(12, 8))
 
         ms.label(
             top_bar,
-            text="C64U Studio User Manual" if modern else "[ C64U STUDIO — COMPLETE USER MANUAL ]",
+            text="C64U Studio User Manual",
             surface="bg",
             bold=True,
             font_size_delta=4,
-            retro_fg_key="accent_bright",
-            retro_size=11,
         ).pack(side=tk.LEFT)
 
         self.search_var = tk.StringVar(master=dlg, value="")
@@ -226,7 +190,7 @@ class UserManualWindow:
             top_bar,
             textvariable=self.search_var,
             placeholder="Find in manual (Ctrl+F)...",
-            width=210 if modern else 22,
+            width=210,
             height=30,
         )
         self.search_entry.pack(side=tk.RIGHT, padx=(8, 0))
@@ -252,7 +216,7 @@ class UserManualWindow:
 
         tk.Label(
             toc_wrap,
-            text="CONTENTS" if not modern else "Table of Contents",
+            text="Table of Contents",
             font=(body_font[0], body_font[1], "bold"),
             bg=bg_surface,
             fg=fg_accent,
@@ -272,7 +236,7 @@ class UserManualWindow:
             bg=bg_surface,
             fg=fg_text,
             selectbackground=fg_accent,
-            selectforeground="#000000" if not modern else "#FFFFFF",
+            selectforeground="#FFFFFF",
             activestyle="none",
             borderwidth=0,
             highlightthickness=0,

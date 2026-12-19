@@ -13,7 +13,6 @@ from c64u_studio.tui import (
     KickAssUpdateModal,
 )
 from c64u_studio.themes import (
-    THEMES,
     FONT_CREDITS_TEXT,
     register_embedded_fonts,
     get_asset_path,
@@ -56,10 +55,6 @@ def test_font_registration_and_credits():
     assert get_asset_path("8bitC64.png").is_file()
     assert get_asset_path("8bitCassette.png").is_file()
 
-    assert "Commodore 64" in THEMES
-    assert "C64 Phosphor" not in THEMES
-    assert THEMES["Commodore 64"]["border_idle"] == "#70A4B2"
-    assert THEMES["Commodore 64"]["paper"] == "#352879"
     assert "PetMe64.ttf" in FONT_CREDITS_TEXT
     assert "Kreative Korporation" in FONT_CREDITS_TEXT
     assert "Faerie" in FONT_CREDITS_TEXT

@@ -1,6 +1,6 @@
 """
-Tests for the ModernTtk UI rewrite, Modern Mode default, Settings modal,
-and live Modern <-> Retro mode switching in C64U Studio.
+Tests for the Modern-only ModernTtk UI, Settings modal, theme switching,
+and popup styling in C64U Studio.
 """
 
 from __future__ import annotations
@@ -26,8 +26,8 @@ from c64u_studio.modern_ui import (
     StudioSettingsModal,
     StudioSwitch,
     UI_MODE_MODERN,
-    UI_MODE_RETRO,
     mtk,
+    normalize_ui_mode,
 )
 
 
@@ -59,10 +59,12 @@ def test_modern_mode_is_default_and_uses_modernttk_components(modern_root, isola
     app = C64StudioApp(root=root, skip_boot=True, start_maximized=False)
     root.update_idletasks()
 
-    # Default UI mode is Modern View
+    # Modern-only UI (no Retro border_canvas / set_ui_mode)
     assert app.ui_mode == UI_MODE_MODERN
     assert app.is_modern_ui() is True
-    assert app.border_canvas is None
+    assert normalize_ui_mode("retro") == UI_MODE_MODERN
+    assert not hasattr(app, "border_canvas")
+    assert not hasattr(app, "set_ui_mode")
 
     # Modern Floating Menu Bar (File, Build, C64U, Games, Help) + Command Palette + Collapsible Sidebar
     assert set(app._modern_menus.keys()) == {"file", "build", "device", "gamedev", "help"}
@@ -128,12 +130,12 @@ def test_modern_mode_is_default_and_uses_modernttk_components(modern_root, isola
 
 
 @pytest.mark.skipif(not HAS_MODERNTTK, reason="ModernTtk must be installed")
-def test_settings_modal_switches_between_modern_and_retro_preserving_buffers(modern_root, isolated_settings, tmp_path):
+def test_settings_modal_switches_modern_themes_preserving_buffers(modern_root, isolated_settings, tmp_path):
     root = modern_root
     app = C64StudioApp(root=root, skip_boot=True, start_maximized=False)
     root.update_idletasks()
 
-    # Load a file, edit unsaved text, and write a log entry before switching
+    # Load a file, edit unsaved text, and write a log entry before switching themes
     sample_asm = tmp_path / "demo.asm"
     sample_asm.write_text("start:\n  lda #$01\n  sta $d020\n  rts\n", encoding="utf-8")
     app.load_project_file(sample_asm)
@@ -142,40 +144,18 @@ def test_settings_modal_switches_between_modern_and_retro_preserving_buffers(mod
     app._write_log("KEEP THIS LOG LINE")
     app.switch_tab("tab-asm")
 
-    # Open Settings modal and switch to Retro Mode
+    # Open Settings modal — Modern-only (no Retro mode switcher)
     app.action_open_settings()
     root.update_idletasks()
     modal = app._last_settings_modal
     assert isinstance(modal, StudioSettingsModal)
     assert modal.dlg is not None and modal.dlg.winfo_exists()
-    assert isinstance(modal.mode_switcher, StudioSegmentedButton)
+    assert not hasattr(modal, "mode_switcher")
     assert isinstance(modal.dark_light_switch, StudioSwitch)
     assert isinstance(modal.chk_auto_apply, StudioCheckbox)
 
-    modal.mode_switcher.set("Retro", notify=True)
+    modal.theme_combo.set("dracula", notify=True)
     modal.apply_btn.invoke()
-    root.update_idletasks()
-
-    # Now in classic Retro Mode with authentic VIC-II border canvas + preserved state!
-    assert app.ui_mode == UI_MODE_RETRO
-    assert app.is_modern_ui() is False
-    assert app.border_canvas is not None
-    assert app.deck_canvas is not None
-    assert "// unsaved modern edit" in app.asm_text.get("1.0", "end-1c")
-    assert "KEEP THIS LOG LINE" in app.log_text.get("1.0", "end-1c")
-
-    # Persisted to studio_settings.json
-    saved = json.loads(isolated_settings.read_text(encoding="utf-8"))
-    assert saved["ui_mode"] == UI_MODE_RETRO
-
-    # Switch Modern theme & switch back to Modern Mode live via Settings
-    app.action_open_settings()
-    root.update_idletasks()
-    modal2 = app._last_settings_modal
-    assert modal2 is not None
-    modal2.theme_combo.set("dracula", notify=True)
-    modal2.mode_switcher.set("Modern", notify=True)
-    modal2.apply_btn.invoke()
     root.update_idletasks()
 
     assert app.ui_mode == UI_MODE_MODERN
@@ -184,9 +164,8 @@ def test_settings_modal_switches_between_modern_and_retro_preserving_buffers(mod
     assert "// unsaved modern edit" in app.asm_text.get("1.0", "end-1c")
     assert "KEEP THIS LOG LINE" in app.log_text.get("1.0", "end-1c")
 
-    saved2 = json.loads(isolated_settings.read_text(encoding="utf-8"))
-    assert saved2["ui_mode"] == UI_MODE_MODERN
-    assert saved2["modern_theme"] == "dracula"
+    saved = json.loads(isolated_settings.read_text(encoding="utf-8"))
+    assert saved["modern_theme"] == "dracula"
 
     # Switching to light theme updates editor background cleanly
     app.set_modern_theme("fluent_light", persist=False)
@@ -289,11 +268,10 @@ def test_ai_effort_strictly_matches_model_effort_tier(modern_root, isolated_sett
 
 
 @pytest.mark.skipif(not HAS_MODERNTTK, reason="ModernTtk must be installed")
-def test_popups_follow_selected_style_while_splash_stays_retro(modern_root, isolated_settings, tmp_path):
-    """All popup modals follow Modern or Retro C64 style; Startup Splash always remains Retro."""
+def test_all_popups_use_modern_style_and_icon_splash(modern_root, isolated_settings, tmp_path):
+    """All popup modals use ModernTtk styling and startup shows the 8x icon splash animation."""
     from c64u_studio.agy_cli import AgyStatus
     from c64u_studio.c64_studio import (
-        THEMES,
         AgySetupModal,
         BuildOutputModal,
         CompileErrorFixModal,
@@ -311,7 +289,6 @@ def test_popups_follow_selected_style_while_splash_stays_retro(modern_root, isol
 
     # --- 1. Splash screen displays the 8x high-res app icon (2s hold) and shrinks into top-left ---
     assert app.is_modern_ui()
-    retro_t = THEMES[app.current_theme]
     app._show_splash_screen()
     modern_root.update_idletasks()
     assert app._splash_win is not None and app._splash_win.winfo_exists()
@@ -321,124 +298,110 @@ def test_popups_follow_selected_style_while_splash_stays_retro(modern_root, isol
     app._close_splash_screen()
     assert str(app.c64_logo_lbl.cget("image")) == str(app._app_icon_badge_img)
 
-    def _verify_all_popups(expect_modern: bool) -> None:
-        expected_bg = mtk.ThemeManager.instance().palette.bg.lower() if expect_modern else str(retro_t["paper"]).lower()
-        expected_border = 0 if expect_modern else 6
-        btn_cls = StudioButton if expect_modern else tk.Button
+    expected_bg = mtk.ThemeManager.instance().palette.bg.lower()
+    expected_border = 0
+    btn_cls = StudioButton
 
-        # CopyrightCautionModal
-        m_copy = CopyrightCautionModal("DEMO.D64")
-        d = m_copy.show_tk(app, lambda _ok: None)
-        assert int(d.cget("highlightthickness")) == expected_border
-        assert d.cget("bg").lower() == expected_bg
-        assert isinstance(m_copy.proceed_btn, btn_cls)
-        d.destroy()
+    # CopyrightCautionModal
+    m_copy = CopyrightCautionModal("DEMO.D64")
+    d = m_copy.show_tk(app, lambda _ok: None)
+    assert int(d.cget("highlightthickness")) == expected_border
+    assert d.cget("bg").lower() == expected_bg
+    assert isinstance(m_copy.proceed_btn, btn_cls)
+    d.destroy()
 
-        # NewFileModal
-        m_new = NewFileModal()
-        d = m_new.show_tk(app, lambda _choice: None)
-        assert int(d.cget("highlightthickness")) == expected_border
-        assert isinstance(m_new.btn_asm, btn_cls)
-        d.destroy()
+    # NewFileModal
+    m_new = NewFileModal()
+    d = m_new.show_tk(app, lambda _choice: None)
+    assert int(d.cget("highlightthickness")) == expected_border
+    assert isinstance(m_new.btn_asm, btn_cls)
+    d.destroy()
 
-        # CompileErrorFixModal
-        m_err = CompileErrorFixModal("6502 ASM COMPILE", "Error at line 1", "asm")
-        d = m_err.show_tk(app)
-        assert int(d.cget("highlightthickness")) == expected_border
-        assert isinstance(m_err.autofix_btn, btn_cls)
-        d.destroy()
+    # CompileErrorFixModal
+    m_err = CompileErrorFixModal("6502 ASM COMPILE", "Error at line 1", "asm")
+    d = m_err.show_tk(app)
+    assert int(d.cget("highlightthickness")) == expected_border
+    assert isinstance(m_err.autofix_btn, btn_cls)
+    d.destroy()
 
-        # GameAssetGenModal
-        m_gen = GameAssetGenModal()
-        d = m_gen.show_tk(app)
-        assert int(d.cget("highlightthickness")) == expected_border
-        assert isinstance(m_gen.generate_btn, btn_cls)
-        d.destroy()
+    # GameAssetGenModal
+    m_gen = GameAssetGenModal()
+    d = m_gen.show_tk(app)
+    assert int(d.cget("highlightthickness")) == expected_border
+    assert isinstance(m_gen.generate_btn, btn_cls)
+    d.destroy()
 
-        # BuildOutputModal
-        m_bld = BuildOutputModal("prg")
-        d = m_bld.show_tk(app)
-        assert int(d.cget("highlightthickness")) == expected_border
-        assert isinstance(m_bld.build_now_btn, btn_cls)
-        d.destroy()
+    # BuildOutputModal
+    m_bld = BuildOutputModal("prg")
+    d = m_bld.show_tk(app)
+    assert int(d.cget("highlightthickness")) == expected_border
+    assert isinstance(m_bld.build_now_btn, btn_cls)
+    d.destroy()
 
-        # UnsavedChangesModal
-        dirty = [EditorTabState(tab_id="t1", title_hint="hero.asm", needs_disk_save=True)]
-        m_uns = UnsavedChangesModal(dirty, mode="compile")
-        d = m_uns.show_tk(app, lambda _c: None)
-        assert int(d.cget("highlightthickness")) == expected_border
-        assert isinstance(m_uns.save_btn, btn_cls)
-        d.destroy()
+    # UnsavedChangesModal
+    dirty = [EditorTabState(tab_id="t1", title_hint="hero.asm", needs_disk_save=True)]
+    m_uns = UnsavedChangesModal(dirty, mode="compile")
+    d = m_uns.show_tk(app, lambda _c: None)
+    assert int(d.cget("highlightthickness")) == expected_border
+    assert isinstance(m_uns.save_btn, btn_cls)
+    d.destroy()
 
-        # OpenFileModal
-        m_open = OpenFileModal(initial_path=tmp_path)
-        d = m_open.show_tk(app, lambda _p: None)
-        assert int(d.cget("highlightthickness")) == expected_border
-        assert isinstance(m_open.load_btn, btn_cls)
-        d.destroy()
+    # OpenFileModal
+    m_open = OpenFileModal(initial_path=tmp_path)
+    d = m_open.show_tk(app, lambda _p: None)
+    assert int(d.cget("highlightthickness")) == expected_border
+    assert isinstance(m_open.load_btn, btn_cls)
+    d.destroy()
 
-        # AgySetupModal
-        st = AgyStatus(installed=True, version="1.6.0", provider="agy", status_message="OK")
-        m_agy = AgySetupModal(app.agy, status=st, provider="agy", all_statuses={"agy": st})
-        d = m_agy.show_tk(app)
-        assert int(d.cget("highlightthickness")) == expected_border
-        assert isinstance(m_agy.install_btn, btn_cls)
-        assert isinstance(m_agy.provider_buttons["agy"], StudioRadioButton if expect_modern else tk.Radiobutton)
-        d.destroy()
+    # AgySetupModal
+    st = AgyStatus(installed=True, version="1.6.0", provider="agy", status_message="OK")
+    m_agy = AgySetupModal(app.agy, status=st, provider="agy", all_statuses={"agy": st})
+    d = m_agy.show_tk(app)
+    assert int(d.cget("highlightthickness")) == expected_border
+    assert isinstance(m_agy.install_btn, btn_cls)
+    assert isinstance(m_agy.provider_buttons["agy"], StudioRadioButton)
+    d.destroy()
 
-        # StudioSettingsModal
-        app.action_open_settings()
-        m_set = app._last_settings_modal
-        assert m_set is not None and m_set.dlg is not None
-        assert int(m_set.dlg.cget("highlightthickness")) == expected_border
-        assert isinstance(m_set.apply_btn, btn_cls)
-        m_set.dlg.update_idletasks()
-        assert 360 <= m_set.dlg.winfo_reqheight() <= 600
-        pref_w, pref_h = getattr(m_set.dlg, "_preferred_size", (0, 0))
-        assert 600 <= pref_w <= 960
-        assert 380 <= pref_h <= 620
-        m_set.dlg.destroy()
+    # StudioSettingsModal
+    app.action_open_settings()
+    m_set = app._last_settings_modal
+    assert m_set is not None and m_set.dlg is not None
+    assert int(m_set.dlg.cget("highlightthickness")) == expected_border
+    assert isinstance(m_set.apply_btn, btn_cls)
+    m_set.dlg.update_idletasks()
+    assert 340 <= m_set.dlg.winfo_reqheight() <= 600
+    pref_w, pref_h = getattr(m_set.dlg, "_preferred_size", (0, 0))
+    assert 600 <= pref_w <= 960
+    assert 380 <= pref_h <= 620
+    m_set.dlg.destroy()
 
-        # PromptInputModal (New Game Project)
-        app.action_new_game()
-        m_prm = app._last_prompt_modal
-        assert isinstance(m_prm, PromptInputModal) and m_prm.dlg is not None
-        assert int(m_prm.dlg.cget("highlightthickness")) == expected_border
-        assert isinstance(m_prm.ok_btn, btn_cls)
-        m_prm.dlg.destroy()
+    # PromptInputModal (New Game Project)
+    app.action_new_game()
+    m_prm = app._last_prompt_modal
+    assert isinstance(m_prm, PromptInputModal) and m_prm.dlg is not None
+    assert int(m_prm.dlg.cget("highlightthickness")) == expected_border
+    assert isinstance(m_prm.ok_btn, btn_cls)
+    m_prm.dlg.destroy()
 
-        # Presets & Help inline modals
-        app.action_open_presets()
-        assert int(app._last_presets_dlg.cget("highlightthickness")) == expected_border
-        app._last_presets_dlg.destroy()
+    # Presets & Help inline modals
+    app.action_open_presets()
+    assert int(app._last_presets_dlg.cget("highlightthickness")) == expected_border
+    app._last_presets_dlg.destroy()
 
-        app.action_show_help()
-        assert int(app._last_help_dlg.cget("highlightthickness")) == expected_border
-        app._last_help_dlg.destroy()
+    app.action_show_help()
+    assert int(app._last_help_dlg.cget("highlightthickness")) == expected_border
+    app._last_help_dlg.destroy()
 
-        # UserManualWindow (Help -> User Manual)
-        assert "btn-user-manual" in app.menu_columns["help"]
-        d_man = app.action_show_user_manual()
-        man_win = app._user_manual_win
-        assert man_win is not None and d_man is not None
-        assert int(d_man.cget("highlightthickness")) == expected_border
-        assert isinstance(man_win.close_btn, btn_cls)
-        assert man_win.toc_list is not None and man_win.toc_list.size() >= 14
-        assert man_win.loaded_image_count == 12
-        d_man.destroy()
-
-    # --- 2. Verify every popup in Modern Mode ---
-    _verify_all_popups(expect_modern=True)
-
-    # --- 3. Switch to Retro C64 Mode and verify every popup follows Retro style ---
-    app.set_ui_mode(UI_MODE_RETRO, persist=False)
-    modern_root.update_idletasks()
-    assert not app.is_modern_ui()
-    _verify_all_popups(expect_modern=False)
-
-    # Restore Modern Mode for any subsequent tests
-    app.set_ui_mode(UI_MODE_MODERN, persist=False)
-    modern_root.update_idletasks()
+    # UserManualWindow (Help -> User Manual)
+    assert "btn-user-manual" in app.menu_columns["help"]
+    d_man = app.action_show_user_manual()
+    man_win = app._user_manual_win
+    assert man_win is not None and d_man is not None
+    assert int(d_man.cget("highlightthickness")) == expected_border
+    assert isinstance(man_win.close_btn, btn_cls)
+    assert man_win.toc_list is not None and man_win.toc_list.size() >= 14
+    assert man_win.loaded_image_count == 12
+    d_man.destroy()
 
 
 @pytest.mark.skipif(not HAS_MODERNTTK, reason="ModernTtk must be installed")
@@ -516,30 +479,23 @@ def test_settings_modal_c64u_ip_port_password_and_persistence(modern_root, isola
     assert app2.client.port == 8080
     assert app2.client.password == "c64secret"
 
-    # 3. Switch to Retro Mode, open Retro Settings, change IP & clear password
-    app2.set_ui_mode(UI_MODE_RETRO, persist=False)
-    modern_root.update_idletasks()
+    # 3. Reopen Settings, change IP & clear password
     app2.action_open_settings()
-    retro_modal = app2._last_settings_modal
-    assert retro_modal is not None and retro_modal.dlg is not None
-    assert int(retro_modal.dlg.cget("highlightthickness")) == 6
-    assert retro_modal.c64u_host_var.get() == "192.168.1.64"
-    assert retro_modal.c64u_password_var.get() == "c64secret"
+    modal2 = app2._last_settings_modal
+    assert modal2 is not None and modal2.dlg is not None
+    assert modal2.c64u_host_var.get() == "192.168.1.64"
+    assert modal2.c64u_password_var.get() == "c64secret"
 
-    retro_modal.c64u_host_var.set("10.0.0.64")
-    retro_modal.c64u_port_var.set("80")
-    retro_modal.c64u_password_var.set("")
-    retro_modal.apply_btn.invoke()
+    modal2.c64u_host_var.set("10.0.0.64")
+    modal2.c64u_port_var.set("80")
+    modal2.c64u_password_var.set("")
+    modal2.apply_btn.invoke()
     modern_root.update_idletasks()
 
     assert app2.client.host == "10.0.0.64"
     assert app2.client.port == 80
     assert app2.client.password is None
     assert app2.client._headers() == {}
-
-    # Restore Modern Mode for any subsequent tests
-    app2.set_ui_mode(UI_MODE_MODERN, persist=False)
-    modern_root.update_idletasks()
 
 
 

@@ -32,52 +32,31 @@ from .debugger import DebugSession, DebugSnapshot, DisasmLine
 from .modern_ui import HAS_MODERNTTK, StudioButton, StudioEntry, StudioScrollbar
 from .monitor_sync import resolve_breakpoint_spec, sync_monitor_session
 from .platform_ui import default_mono_font, default_ui_font
-from .themes import THEMES
 
 if TYPE_CHECKING:
     from .c64_studio import C64StudioApp
 
 
 def _palette_for_parent(parent: "C64StudioApp") -> Dict[str, str]:
-    """Return a unified color/font dictionary matching either ModernTtk or Retro theme."""
-    if parent.is_modern_ui() and getattr(parent, "_modern_palette", None):
-        mp = parent._modern_palette
-        is_dark = bool(mp.get("is_dark", True))
-        return {
-            "bg": str(mp.get("bg", "#18181b")),
-            "surface": str(mp.get("surface", "#222228")),
-            "surface_alt": str(mp.get("surface_alt", "#2b2b33")),
-            "fg": str(mp.get("fg", "#f1f5f9")),
-            "muted": str(mp.get("fg_muted", "#94a3b8")),
-            "accent": str(mp.get("accent", "#38bdf8")),
-            "success": "#34d399" if is_dark else "#059669",
-            "warning": "#fbbf24" if is_dark else "#d97706",
-            "danger": "#f87171" if is_dark else "#dc2626",
-            "purple": "#c084fc" if is_dark else "#7c3aed",
-            "editor_bg": str(mp.get("editor_bg", "#141419")),
-            "editor_fg": str(mp.get("editor_fg", "#e2e8f0")),
-            "select_bg": "#1e3a5f" if is_dark else "#dbeafe",
-            "font": str(mp.get("mono_font", default_mono_font())),
-            "ui_font": str(mp.get("ui_font", default_ui_font())),
-        }
-    default_theme = next(iter(THEMES.values()))
-    t = THEMES.get(getattr(parent, "current_theme", ""), default_theme)
+    """Return a unified color/font dictionary matching the active ModernTtk theme."""
+    mp = getattr(parent, "_modern_palette", None) or {}
+    is_dark = bool(mp.get("is_dark", True))
     return {
-        "bg": str(t.get("paper", "#352879")),
-        "surface": str(t.get("panel_bg", "#291E63")),
-        "surface_alt": str(t.get("gutter_bg", t.get("editor_bg", "#1D1548"))),
-        "fg": str(t.get("ink", "#FFFFFF")),
-        "muted": str(t.get("gutter_fg", t.get("accent_bright", "#70A4B2"))),
-        "accent": str(t.get("accent", "#70A4B2")),
-        "success": str(t.get("success", "#9AD284")),
-        "warning": str(t.get("warning", "#B8C76F")),
-        "danger": str(t.get("danger", "#9A6759")),
-        "purple": "#CC88FF",
-        "editor_bg": str(t.get("editor_bg", "#211955")),
-        "editor_fg": str(t.get("editor_fg", "#A5B4FC")),
-        "select_bg": str(t.get("button_active_bg", "#70A4B2")),
-        "font": str(t.get("font_family", default_mono_font())),
-        "ui_font": str(t.get("font_family", default_mono_font())),
+        "bg": str(mp.get("bg", "#18181b")),
+        "surface": str(mp.get("surface", "#222228")),
+        "surface_alt": str(mp.get("surface_alt", "#2b2b33")),
+        "fg": str(mp.get("fg", "#f1f5f9")),
+        "muted": str(mp.get("fg_muted", "#94a3b8")),
+        "accent": str(mp.get("accent", "#38bdf8")),
+        "success": "#34d399" if is_dark else "#059669",
+        "warning": "#fbbf24" if is_dark else "#d97706",
+        "danger": "#f87171" if is_dark else "#dc2626",
+        "purple": "#c084fc" if is_dark else "#7c3aed",
+        "editor_bg": str(mp.get("editor_bg", "#141419")),
+        "editor_fg": str(mp.get("editor_fg", "#e2e8f0")),
+        "select_bg": "#1e3a5f" if is_dark else "#dbeafe",
+        "font": str(mp.get("mono_font", default_mono_font())),
+        "ui_font": str(mp.get("ui_font", default_ui_font())),
     }
 
 
