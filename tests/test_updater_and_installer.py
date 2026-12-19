@@ -516,8 +516,29 @@ def test_installer_gui_initializes_and_warns_on_existing_dir(tmp_path: Path) -> 
         hint = gui.var_dir_hint.get().lower()
         assert "already exists" in hint and "asked" in hint
         assert gui._header_icon_photo is not None
+        assert gui.var_desktop_shortcut.get() is True
     finally:
         gui.root.destroy()
+
+
+def test_installer_desktop_shortcut_respects_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    inst_dir = tmp_path / "app"
+    inst_dir.mkdir()
+    (inst_dir / "C64U-Studio").write_bytes(b"ELF")
+    desk_dir = tmp_path / "Desktop"
+    plat = installer.PlatformInfo(os_name="linux", arch="x64", distro_id="fedora", pkg_manager="dnf")
+    monkeypatch.setattr(installer, "_user_desktop_dir", lambda _p: desk_dir)
+    monkeypatch.setattr(installer.shutil, "which", lambda _cmd: None)
+
+    ctx = installer.InstallContext(overwrite_mode="overwrite_all")
+    installer.create_os_shortcuts(inst_dir, plat, create_menu=False, create_desktop=True, ctx=ctx)
+    desk_file = desk_dir / "C64U-Studio.desktop"
+    assert desk_file.is_file()
+    assert "Name=C64U Studio" in desk_file.read_text(encoding="utf-8")
+
+    desk_file.unlink()
+    installer.create_os_shortcuts(inst_dir, plat, create_menu=False, create_desktop=False, ctx=ctx)
+    assert not desk_file.exists()
 
 
 def test_high_res_icons_and_bounded_linux_make_jobs() -> None:

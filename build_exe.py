@@ -238,7 +238,7 @@ def build_installer(py_exe: str, dist_root: Path) -> None:
         "--noconfirm",
         "--clean",
         "--onefile",
-        "--console",
+        "--windowed",
         "--name",
         "C64U-Studio-Installer",
         "--distpath",

@@ -44,6 +44,13 @@ import hashlib
 import json
 import os
 import platform
+
+# In --windowed PyInstaller builds on Windows, sys.stdout/sys.stderr can be None;
+# route them safely to os.devnull so logging/CLI helpers never raise AttributeError.
+if _sys.stdout is None:
+    _sys.stdout = open(os.devnull, "w", encoding="utf-8")
+if _sys.stderr is None:
+    _sys.stderr = open(os.devnull, "w", encoding="utf-8")
 import shutil
 import stat
 import subprocess
@@ -1177,14 +1184,52 @@ def install_toolchains(
             log(f"  Note: Could not register PetMe64 font ({exc}).")
 
 
+def _user_desktop_dir(plat: PlatformInfo) -> Optional[Path]:
+    """Resolve the user's Desktop directory cleanly across Windows, Linux (XDG), and macOS."""
+    if plat.os_name == "windows":
+        try:
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", "[Environment]::GetFolderPath('Desktop')"],
+                capture_output=True,
+                text=True,
+                check=False,
+                creationflags=creationflags,
+            )
+            out = (res.stdout or "").strip()
+            if out:
+                return Path(out)
+        except Exception:
+            pass
+        return Path.home() / "Desktop"
+    if plat.os_name == "linux":
+        if shutil.which("xdg-user-dir"):
+            try:
+                res = subprocess.run(
+                    ["xdg-user-dir", "DESKTOP"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                out = (res.stdout or "").strip()
+                if out:
+                    return Path(out)
+            except Exception:
+                pass
+        return Path.home() / "Desktop"
+    return Path.home() / "Desktop"
+
+
 def create_os_shortcuts(
     install_dir: Path,
     plat: PlatformInfo,
     *,
+    create_menu: bool = True,
+    create_desktop: bool = True,
     dry_run: bool = False,
     ctx: Optional[InstallContext] = None,
 ) -> None:
-    """Create native desktop menu entries and CLI launchers."""
+    """Create native desktop menu entries, optional Desktop shortcut, and CLI launchers."""
     log = ctx.log if ctx is not None else print
     log("\n[4/4] Creating native OS launchers & shortcuts...")
     if dry_run:
@@ -1201,9 +1246,6 @@ def create_os_shortcuts(
         if not icon_path.is_file():
             icon_path = install_dir / "src" / "c64u_studio" / "assets" / "app_icon_master.png"
 
-        apps_dir = Path.home() / ".local" / "share" / "applications"
-        ensure_directory(apps_dir, ctx)
-        desktop = apps_dir / "c64u-studio.desktop"
         desktop_bytes = (
             "[Desktop Entry]\n"
             "Type=Application\n"
@@ -1215,40 +1257,78 @@ def create_os_shortcuts(
             "Categories=Development;IDE;\n"
             "StartupWMClass=C64U-Studio\n"
         ).encode("utf-8")
-        if safe_write_bytes(desktop, desktop_bytes, mode=0o755, ctx=ctx):
-            log(f"  Created application menu shortcut: {desktop}")
+        if create_menu:
+            apps_dir = Path.home() / ".local" / "share" / "applications"
+            ensure_directory(apps_dir, ctx)
+            desktop = apps_dir / "c64u-studio.desktop"
+            if safe_write_bytes(desktop, desktop_bytes, mode=0o755, ctx=ctx):
+                log(f"  Created application menu shortcut: {desktop}")
 
-        local_bin = Path.home() / ".local" / "bin"
-        ensure_directory(local_bin, ctx)
-        link = local_bin / "c64u-studio"
-        try:
-            should_link = True
-            if link.exists() or link.is_symlink():
-                if ctx is not None:
-                    should_link = ctx.decide_overwrite(
-                        link, is_dir=link.is_dir() and not link.is_symlink(), reason="existing CLI launcher"
-                    )
+        if create_desktop:
+            desk_dir = _user_desktop_dir(plat)
+            if desk_dir is not None:
+                try:
+                    ensure_directory(desk_dir, ctx)
+                    desk_file = desk_dir / "C64U-Studio.desktop"
+                    if safe_write_bytes(desk_file, desktop_bytes, mode=0o755, ctx=ctx):
+                        if shutil.which("gio"):
+                            subprocess.run(
+                                ["gio", "set", str(desk_file), "metadata::trusted", "true"],
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                                check=False,
+                            )
+                        log(f"  Created Desktop shortcut:          {desk_file}")
+                except InstallCancelled:
+                    raise
+                except OSError as exc:
+                    log(f"  Note: Could not create Desktop shortcut ({exc}).")
+
+        if create_menu:
+            local_bin = Path.home() / ".local" / "bin"
+            ensure_directory(local_bin, ctx)
+            link = local_bin / "c64u-studio"
+            try:
+                should_link = True
+                if link.exists() or link.is_symlink():
+                    if ctx is not None:
+                        should_link = ctx.decide_overwrite(
+                            link, is_dir=link.is_dir() and not link.is_symlink(), reason="existing CLI launcher"
+                        )
+                    if should_link:
+                        _force_remove_path(link)
                 if should_link:
-                    _force_remove_path(link)
-            if should_link:
-                link.symlink_to(exec_target)
-                log(f"  Created terminal launcher:         {link}")
-        except InstallCancelled:
-            raise
-        except OSError as exc:
-            log(f"  Note: Could not create terminal symlink ({exc}).")
+                    link.symlink_to(exec_target)
+                    log(f"  Created terminal launcher:         {link}")
+            except InstallCancelled:
+                raise
+            except OSError as exc:
+                log(f"  Note: Could not create terminal symlink ({exc}).")
         return
 
     if plat.os_name == "macos":
         exec_target = install_dir / "C64U-Studio.app"
         if not exec_target.exists():
             exec_target = install_dir / "c64u-studio.sh"
-        local_bin = Path.home() / ".local" / "bin"
-        ensure_directory(local_bin, ctx)
-        cmd_launcher = Path.home() / "Applications" / "C64U-Studio.command"
         cmd_bytes = f'#!/usr/bin/env bash\nexec "{exec_target}" "$@"\n'.encode("utf-8")
-        if safe_write_bytes(cmd_launcher, cmd_bytes, mode=0o755, ctx=ctx):
-            log(f"  Created macOS launcher: {cmd_launcher}")
+        if create_menu:
+            local_bin = Path.home() / ".local" / "bin"
+            ensure_directory(local_bin, ctx)
+            cmd_launcher = Path.home() / "Applications" / "C64U-Studio.command"
+            if safe_write_bytes(cmd_launcher, cmd_bytes, mode=0o755, ctx=ctx):
+                log(f"  Created macOS launcher: {cmd_launcher}")
+        if create_desktop:
+            desk_dir = _user_desktop_dir(plat)
+            if desk_dir is not None:
+                try:
+                    ensure_directory(desk_dir, ctx)
+                    desk_file = desk_dir / "C64U-Studio.command"
+                    if safe_write_bytes(desk_file, cmd_bytes, mode=0o755, ctx=ctx):
+                        log(f"  Created Desktop shortcut: {desk_file}")
+                except InstallCancelled:
+                    raise
+                except OSError as exc:
+                    log(f"  Note: Could not create Desktop shortcut ({exc}).")
         return
 
     if plat.os_name == "windows":
@@ -1267,35 +1347,51 @@ def create_os_shortcuts(
             ),
             install_dir / "icons" / "C64U Studio.ico",
         )
-        start_menu = (
-            Path(os.environ.get("APPDATA") or Path.home())
-            / "Microsoft"
-            / "Windows"
-            / "Start Menu"
-            / "Programs"
-            / "C64U Studio.lnk"
-        )
-        try:
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+        def _write_win_lnk(lnk_path: Path, label: str) -> None:
             should_write = True
-            if start_menu.exists() and ctx is not None:
-                should_write = ctx.decide_overwrite(start_menu, is_dir=False, reason="existing Start Menu shortcut")
-            if should_write:
-                ensure_directory(start_menu.parent, ctx)
-                ps = (
-                    f"$ws = New-Object -ComObject WScript.Shell; "
-                    f"$s = $ws.CreateShortcut('{start_menu}'); "
-                    f"$s.TargetPath = '{target}'; "
-                    f"$s.WorkingDirectory = '{install_dir}'; "
-                    + (f"$s.IconLocation = '{ico}'; " if ico.is_file() else "")
-                    + "$s.Save()"
-                )
-                creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=False, creationflags=creationflags)
-                log(f"  Created Windows Start Menu shortcut: {start_menu}")
-        except InstallCancelled:
-            raise
-        except Exception as exc:
-            log(f"  Note: Could not create Start Menu shortcut ({exc}). Launch via {target}")
+            if lnk_path.exists() and ctx is not None:
+                should_write = ctx.decide_overwrite(lnk_path, is_dir=False, reason=f"existing {label}")
+            if not should_write:
+                return
+            ensure_directory(lnk_path.parent, ctx)
+            ps = (
+                f"$ws = New-Object -ComObject WScript.Shell; "
+                f"$s = $ws.CreateShortcut('{lnk_path}'); "
+                f"$s.TargetPath = '{target}'; "
+                f"$s.WorkingDirectory = '{install_dir}'; "
+                + (f"$s.IconLocation = '{ico}'; " if ico.is_file() else "")
+                + "$s.Save()"
+            )
+            subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=False, creationflags=creationflags)
+            log(f"  Created {label}: {lnk_path}")
+
+        if create_menu:
+            start_menu = (
+                Path(os.environ.get("APPDATA") or Path.home())
+                / "Microsoft"
+                / "Windows"
+                / "Start Menu"
+                / "Programs"
+                / "C64U Studio.lnk"
+            )
+            try:
+                _write_win_lnk(start_menu, "Windows Start Menu shortcut")
+            except InstallCancelled:
+                raise
+            except Exception as exc:
+                log(f"  Note: Could not create Start Menu shortcut ({exc}). Launch via {target}")
+
+        if create_desktop:
+            desk_dir = _user_desktop_dir(plat)
+            if desk_dir is not None:
+                try:
+                    _write_win_lnk(desk_dir / "C64U Studio.lnk", "Desktop shortcut")
+                except InstallCancelled:
+                    raise
+                except Exception as exc:
+                    log(f"  Note: Could not create Desktop shortcut ({exc}).")
 
 
 def find_launch_executable(install_dir: Path, plat: PlatformInfo) -> Optional[Path]:
@@ -1363,6 +1459,7 @@ class InstallerGUI:
         skip_prereqs: bool = False,
         skip_toolchains: bool = False,
         skip_shortcuts: bool = False,
+        create_desktop_shortcut: bool = True,
         from_source: bool = False,
         modernttk_source: Optional[str] = None,
         overwrite_mode: str = "ask",
@@ -1395,6 +1492,7 @@ class InstallerGUI:
         self.var_prereqs = tk.BooleanVar(value=not skip_prereqs)
         self.var_toolchains = tk.BooleanVar(value=not skip_toolchains)
         self.var_shortcuts = tk.BooleanVar(value=not skip_shortcuts)
+        self.var_desktop_shortcut = tk.BooleanVar(value=create_desktop_shortcut)
         self.var_from_source = tk.BooleanVar(value=from_source)
         self.var_status = tk.StringVar(value="Ready to install C64U Studio.")
         self.var_dir_hint = tk.StringVar(value="")
@@ -1556,7 +1654,8 @@ class InstallerGUI:
         for var, label in (
             (self.var_prereqs, "Install/verify system prerequisites (Python/Tk, Git, Java, Clipboard, Fonts, C++ tools)"),
             (self.var_toolchains, "Install C64 toolchains (KickAssembler, native Oscar64) & PetMe64 font"),
-            (self.var_shortcuts, "Create desktop application menu shortcut & CLI launcher"),
+            (self.var_shortcuts, "Create application menu / Start Menu shortcut & CLI launcher"),
+            (self.var_desktop_shortcut, "Create shortcut on Desktop"),
             (self.var_from_source, "Force source install from GitHub archive (instead of prebuilt binary)"),
         ):
             cb = tk.Checkbutton(
@@ -1906,6 +2005,7 @@ class InstallerGUI:
         run_prereqs = bool(self.var_prereqs.get())
         run_toolchains = bool(self.var_toolchains.get())
         run_shortcuts = bool(self.var_shortcuts.get())
+        run_desktop_shortcut = bool(self.var_desktop_shortcut.get())
         from_source = bool(self.var_from_source.get())
 
         def _worker() -> None:
@@ -1930,8 +2030,14 @@ class InstallerGUI:
                 if run_toolchains:
                     install_toolchains(install_dir, self.plat, ctx=ctx)
 
-                if run_shortcuts:
-                    create_os_shortcuts(install_dir, self.plat, ctx=ctx)
+                if run_shortcuts or run_desktop_shortcut:
+                    create_os_shortcuts(
+                        install_dir,
+                        self.plat,
+                        create_menu=run_shortcuts,
+                        create_desktop=run_desktop_shortcut,
+                        ctx=ctx,
+                    )
 
                 self._launched_target = find_launch_executable(install_dir, self.plat)
                 self._install_succeeded = True
@@ -2008,6 +2114,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--skip-prereqs", action="store_true", help="Skip OS package manager prerequisite checks")
     ap.add_argument("--skip-toolchains", action="store_true", help="Skip KickAssembler / Oscar64 installation")
     ap.add_argument("--skip-shortcuts", action="store_true", help="Skip desktop/Start Menu shortcut creation")
+    ap.add_argument("--no-desktop-shortcut", action="store_true", help="Do not place a C64U Studio shortcut on the Desktop")
     ap.add_argument("--dry-run", action="store_true", help="Print planned actions without making changes")
     args = ap.parse_args(argv)
 
@@ -2036,6 +2143,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 skip_prereqs=args.skip_prereqs,
                 skip_toolchains=args.skip_toolchains,
                 skip_shortcuts=args.skip_shortcuts,
+                create_desktop_shortcut=not (args.skip_shortcuts or args.no_desktop_shortcut),
                 from_source=args.from_source,
                 modernttk_source=args.modernttk_source,
                 overwrite_mode=overwrite_mode,
@@ -2073,7 +2181,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             install_toolchains(install_dir, plat, dry_run=args.dry_run, ctx=ctx)
 
         if not args.skip_shortcuts:
-            create_os_shortcuts(install_dir, plat, dry_run=args.dry_run, ctx=ctx)
+            create_os_shortcuts(
+                install_dir,
+                plat,
+                create_desktop=not args.no_desktop_shortcut,
+                dry_run=args.dry_run,
+                ctx=ctx,
+            )
     except InstallCancelled as exc:
         print(f"\n{exc}")
         return 1
