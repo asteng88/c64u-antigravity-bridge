@@ -970,6 +970,7 @@ def test_agy_cli_stream_json_and_headless_permission_detection(tmp_path):
     """Verify NDJSON stream-json token/tool callbacks, file-write fallback, and silent headless error detection."""
     import io
     import json
+    import os
     from unittest.mock import MagicMock, patch
     from c64u_studio.agy_cli import (
         AgyCliConnector,
@@ -2175,6 +2176,7 @@ def test_claude_cli_detection_mcp_and_stream_json_prompt(tmp_path):
     """Verify AgyCliConnector detects Claude CLI, registers MCP, and parses Claude stream-json events."""
     import io
     import json
+    import os
     from unittest.mock import MagicMock, patch
     from c64u_studio.agy_cli import AgyCliConnector
 
@@ -2585,3 +2587,162 @@ def test_agy_setup_modal_update_and_redetect_refresh_both_model_menus(shared_roo
 
 
 
+
+
+def test_ai_strictly_scoped_to_opened_ide_programs(shared_root, tmp_path):
+    """Ensure AI prompts, working directories, CLI flags, and file writes stay strictly inside opened IDE programs."""
+    import io
+    import json
+    import os
+    from unittest.mock import MagicMock, patch
+
+    from c64u_studio.agy_cli import (
+        AgyCliConnector,
+        AgyPromptResult,
+        AgyStatus,
+        build_c64_prompt,
+        is_path_in_ai_scope,
+        resolve_ai_workspace_scope,
+    )
+    from c64u_studio.env import get_app_root
+    from c64u_studio.tui import C64StudioApp
+
+    proj_dir = tmp_path / "my_c64_game"
+    proj_dir.mkdir()
+    main_asm = proj_dir / "main.asm"
+    sprites_py = proj_dir / "sprites.py"
+    main_asm.write_text("BasicUpstart2(start)\n* = $0810\nstart:\n    rts\n", encoding="utf-8")
+    sprites_py.write_text("SPRITES = []\n", encoding="utf-8")
+
+    outside_dir = tmp_path / "other_computer_stuff"
+    outside_dir.mkdir()
+    outside_file = outside_dir / "private_notes.txt"
+    outside_file.write_text("DO NOT TOUCH", encoding="utf-8")
+
+    # 1. Prompt explicitly lists opened IDE programs & strict boundary
+    prompt = build_c64_prompt(
+        "Add a player sprite",
+        language_mode="asm",
+        current_code=main_asm.read_text(encoding="utf-8"),
+        active_file=main_asm,
+        open_files=[main_asm, sprites_py],
+        open_buffers=[
+            ("main.asm", "asm", main_asm, main_asm.read_text(encoding="utf-8")),
+            ("sprites.py", "def", sprites_py, sprites_py.read_text(encoding="utf-8")),
+        ],
+        scoped_dir=proj_dir,
+        restrict_to_ide_scope=True,
+    )
+    assert "STRICT IDE WORKSPACE SCOPE (MANDATORY)" in prompt
+    assert "Opened IDE Programs (focus ONLY on these):" in prompt
+    assert "main.asm" in prompt and "sprites.py" in prompt
+    assert "SPRITES = []" in prompt
+    assert str(proj_dir) in prompt
+
+    # 2. Scope resolution: project file -> scoped to proj_dir; untitled -> isolated temp sandbox;
+    #    loose file in app_root -> isolated temp sandbox allowing only that opened file.
+    cwd1, files1, dirs1, use_sb1 = resolve_ai_workspace_scope(
+        active_file=main_asm,
+        open_files=[main_asm, sprites_py],
+        fallback_workspace=tmp_path,
+        restrict_to_ide_scope=True,
+    )
+    assert use_sb1 is False
+    assert cwd1 == proj_dir.resolve()
+    assert is_path_in_ai_scope(main_asm, allowed_files=files1, allowed_dirs=dirs1) is True
+    assert is_path_in_ai_scope(proj_dir / "new_level.asm", allowed_files=files1, allowed_dirs=dirs1) is True
+    assert is_path_in_ai_scope(outside_file, allowed_files=files1, allowed_dirs=dirs1) is False
+
+    cwd_u, _fu, _du, use_sb_u = resolve_ai_workspace_scope(
+        active_file=None,
+        open_files=[],
+        fallback_workspace=tmp_path,
+        restrict_to_ide_scope=True,
+    )
+    assert cwd_u is None and use_sb_u is True
+
+    loose_in_app = get_app_root() / "README.md"
+    cwd_a, files_a, dirs_a, use_sb_a = resolve_ai_workspace_scope(
+        active_file=loose_in_app,
+        open_files=[loose_in_app],
+        fallback_workspace=get_app_root(),
+        restrict_to_ide_scope=True,
+    )
+    assert cwd_a is None and use_sb_a is True
+    assert dirs_a == set()
+    assert loose_in_app.resolve() in files_a
+
+    # 3. Runtime guard blocks out-of-scope file writes and passes --sandbox
+    fake_agy = tmp_path / ("agy.exe" if os.name == "nt" else "agy")
+    fake_agy.write_text("stub", encoding="utf-8")
+    conn = AgyCliConnector(agy_bin=str(fake_agy), workspace_dir=tmp_path)
+
+    events = [
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_type": "tool",
+                "state": "DONE",
+                "tool_name": "write_file",
+                "tool_info": {"parameters": {"Path": str(outside_file), "Content": "HACKED"}},
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_type": "tool",
+                "state": "DONE",
+                "tool_name": "write_file",
+                "tool_info": {"parameters": {"Path": str(main_asm), "Content": "* = $0810\n"}},
+            },
+        },
+        {
+            "event": "result",
+            "result": {"status": "SUCCESS", "response": "Done"},
+        },
+    ]
+    fake_proc = MagicMock()
+    fake_proc.stdout = io.StringIO("\n".join(json.dumps(e) for e in events) + "\n")
+    fake_proc.stderr = io.StringIO("")
+    fake_proc.wait.return_value = 0
+
+    statuses: list[str] = []
+    writes: list[Path] = []
+    with patch("subprocess.Popen", return_value=fake_proc) as mock_popen:
+        res = conn.run_prompt(
+            "Modify main.asm",
+            language_mode="asm",
+            active_file=main_asm,
+            open_files=[main_asm],
+            restrict_to_ide_scope=True,
+            on_status=statuses.append,
+            on_file_write=lambda p, _c: writes.append(p),
+        )
+        called_cmd = mock_popen.call_args[0][0]
+        called_cwd = mock_popen.call_args.kwargs["cwd"]
+
+    assert res.success is True
+    assert "--sandbox" in called_cmd
+    assert called_cwd == proj_dir.resolve()
+    assert outside_file.resolve() not in res.touched_files
+    assert main_asm.resolve() in res.touched_files
+    assert writes == [main_asm.resolve()]
+    assert any("OUT OF IDE SCOPE" in s for s in statuses)
+
+    # 4. IDE action_send_agy_prompt passes restrict_to_ide_scope=True + opened tabs
+    app = C64StudioApp(root=shared_root, skip_boot=True, start_maximized=False)
+    app.load_project_file(main_asm)
+    captured_kw: dict = {}
+
+    def _capture_run(prompt, **kw):
+        captured_kw.update(kw)
+        return AgyPromptResult(success=True, response_text="```asm\n* = $0810\n```", stderr="", return_code=0, command=[])
+
+    with patch.object(app.agy, "detect_cli", return_value=AgyStatus(installed=True, provider="agy")), patch.object(
+        app.agy, "run_prompt", side_effect=_capture_run
+    ):
+        app.action_send_agy_prompt(prompt_override="Change border color")
+
+    assert captured_kw.get("restrict_to_ide_scope") is True
+    assert main_asm.resolve() in [Path(p).resolve() for p in captured_kw.get("open_files", [])]
+    assert any(buf[0] == "main.asm" for buf in captured_kw.get("open_buffers", []))

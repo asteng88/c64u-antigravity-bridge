@@ -19,10 +19,13 @@ import platform
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
+
+from .env import get_app_root
 
 
 INSTALL_URL_PS1 = "https://antigravity.google/cli/install.ps1"
@@ -426,16 +429,141 @@ def _is_game_project_prompt(
     )
 
 
+def _is_broad_or_app_dir(path: Path) -> bool:
+    """Return True if ``path`` is too broad to expose as an AI working directory.
+
+    Prevents the AI CLI from wandering across the user's home directory, Desktop,
+    Documents, Downloads, drive/filesystem roots, or C64U Studio's own install directory.
+    """
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return True
+    # Filesystem or drive root (e.g. '/', 'C:\\', 'P:\\')
+    if resolved == resolved.parent:
+        return True
+    try:
+        home = Path.home().resolve()
+        broad_home_dirs = {
+            home,
+            home / "Desktop",
+            home / "Documents",
+            home / "Downloads",
+            home / "Projects",
+        }
+        if resolved in broad_home_dirs:
+            return True
+    except Exception:
+        pass
+    try:
+        app_root = get_app_root().resolve()
+        if resolved == app_root:
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def is_path_in_ai_scope(
+    candidate: Path,
+    *,
+    allowed_files: Set[Path],
+    allowed_dirs: Set[Path],
+) -> bool:
+    """Return True iff ``candidate`` is one of the opened IDE files or inside an allowed project dir."""
+    try:
+        resolved = candidate.resolve()
+    except OSError:
+        return False
+    if resolved in allowed_files:
+        return True
+    for d in allowed_dirs:
+        try:
+            resolved.relative_to(d)
+            return True
+        except ValueError:
+            continue
+    return False
+
+
+def resolve_ai_workspace_scope(
+    *,
+    active_file: Optional[Path] = None,
+    open_files: Optional[Sequence[Path]] = None,
+    fallback_workspace: Optional[Path] = None,
+    restrict_to_ide_scope: bool = False,
+    isolate_sandbox: bool = False,
+) -> Tuple[Optional[Path], Set[Path], Set[Path], bool]:
+    """Resolve ``(scoped_cwd, allowed_files, allowed_dirs, use_temp_sandbox)`` for an AI CLI run.
+
+    When ``restrict_to_ide_scope`` is True:
+    - Only files currently opened in the IDE (and their tight project directory, when not a
+      broad folder like Home/Desktop/AppRoot) are allowed.
+    - If no saved IDE file is open (or the opened file sits directly in Home/Desktop/AppRoot,
+      or ``isolate_sandbox=True``), ``use_temp_sandbox=True`` runs the CLI in an isolated empty
+      temporary directory so it cannot inspect or wander into unrelated files on the computer.
+    """
+    saved_files: List[Path] = []
+    seen: Set[Path] = set()
+    for raw in ([active_file] if active_file is not None else []) + list(open_files or ()):
+        if raw is None:
+            continue
+        try:
+            rp = Path(raw).resolve()
+        except OSError:
+            continue
+        if rp not in seen:
+            seen.add(rp)
+            saved_files.append(rp)
+
+    allowed_files: Set[Path] = set(saved_files)
+    allowed_dirs: Set[Path] = set()
+
+    if isolate_sandbox:
+        return (None, allowed_files, set(), True)
+
+    if not restrict_to_ide_scope:
+        fb = (fallback_workspace or Path.cwd()).resolve()
+        allowed_dirs.add(fb)
+        for sf in saved_files:
+            if sf.parent.is_dir():
+                allowed_dirs.add(sf.parent.resolve())
+        return (fb, allowed_files, allowed_dirs, False)
+
+    # Strict IDE scoping: only expose tight project directories of opened IDE files
+    for sf in saved_files:
+        parent = sf.parent.resolve()
+        if parent.is_dir() and not _is_broad_or_app_dir(parent):
+            allowed_dirs.add(parent)
+
+    primary_cwd: Optional[Path] = None
+    if active_file is not None:
+        ap = Path(active_file).resolve().parent
+        if ap.is_dir() and not _is_broad_or_app_dir(ap):
+            primary_cwd = ap
+    if primary_cwd is None and allowed_dirs:
+        primary_cwd = sorted(allowed_dirs)[0]
+
+    if primary_cwd is None:
+        return (None, allowed_files, set(), True)
+
+    return (primary_cwd, allowed_files, allowed_dirs, False)
+
+
 def build_c64_prompt(
     user_prompt: str,
     language_mode: str = "asm",
     current_code: str = "",
     active_file: Optional[Path] = None,
     include_code_context: bool = True,
+    open_files: Optional[Sequence[Path]] = None,
+    open_buffers: Optional[Sequence[Tuple[str, str, Optional[Path], str]]] = None,
+    scoped_dir: Optional[Path] = None,
+    restrict_to_ide_scope: bool = True,
 ) -> str:
     """
-    Wrap the user's prompt with concise C64 Studio target guidance so `agy` streams
-    immediately compilable 6502 Assembly, C (Oscar64/CC65), C64-Python, or Game Dev asset code.
+    Wrap the user's prompt with concise C64 Studio target guidance and strict IDE-only
+    workspace scoping so `agy`/`claude` focuses exclusively on the opened IDE program(s).
     """
     # Pass slash commands through verbatim
     stripped = user_prompt.strip()
@@ -477,26 +605,81 @@ def build_c64_prompt(
         fence_tag = "asm"
 
     ide_fast_path = (
-        "IDE Execution Note: You are streaming live inside the C64 Studio IDE editor window. "
+        "IDE Execution Note: You are streaming live inside the C64U Studio IDE editor window. "
         "Generate and stream the complete requested code directly in your reply inside the fenced code block "
-        "right away. Do NOT invoke `run_command` / shell commands or spend turns scanning unrelated directories "
-        "unless explicitly asked — C64 Studio automatically loads your fenced code block into the live editor "
+        "right away. C64U Studio automatically loads your fenced code block into the live editor "
         "and handles compilation and DMA execution."
     )
 
+    scope_lines = [
+        "STRICT IDE WORKSPACE SCOPE (MANDATORY):",
+        "- ONLY look at, reference, modify, or create the program(s) currently opened in C64U Studio IDE (provided below).",
+        "- DO NOT browse, list, search, read, or modify any other files or directories on this computer.",
+        "- NEVER wander into the user's home directory, Desktop, Documents, OS folders, unrelated projects, "
+        "or C64U Studio's own application/source files.",
+        "- Do NOT invoke `run_command` / Bash shell commands or filesystem searches; rely on the opened IDE buffer(s) below "
+        "and return the complete updated or newly created program in your fenced code block.",
+    ]
+    if scoped_dir is not None:
+        scope_lines.append(f"- Allowed Project Directory (strict boundary): {scoped_dir}")
+    else:
+        scope_lines.append("- Allowed Disk Scope: NONE (unsaved/isolated IDE buffer — return code directly in your reply).")
+
     parts = [
-        f"[C64 Studio IDE Context — Active Language: {language_mode.upper()}]",
+        f"[C64U Studio IDE Context — Active Language: {language_mode.upper()}]",
         lang_guidance,
         ide_fast_path,
     ]
+    if restrict_to_ide_scope:
+        parts.append("\n".join(scope_lines))
+
     if _is_game_project_prompt(stripped, language_mode=language_mode, active_file=active_file):
         parts.append(GAME_PROJECT_STRUCTURE_GUIDANCE)
-    if active_file is not None:
+
+    opened_list: List[str] = []
+    if open_buffers:
+        for title, mode, fpath, _code in open_buffers:
+            is_act = active_file is not None and fpath is not None and Path(fpath).resolve() == Path(active_file).resolve()
+            marker = " [ACTIVE]" if is_act else ""
+            loc = str(fpath) if fpath is not None else "(unsaved IDE tab)"
+            opened_list.append(f"- {title} ({mode.upper()}): {loc}{marker}")
+    elif open_files:
+        for fp in open_files:
+            is_act = active_file is not None and Path(fp).resolve() == Path(active_file).resolve()
+            opened_list.append(f"- {Path(fp).name}: {fp}{' [ACTIVE]' if is_act else ''}")
+    elif active_file is not None:
+        opened_list.append(f"- {Path(active_file).name}: {active_file} [ACTIVE]")
+
+    if opened_list:
+        parts.append("Opened IDE Programs (focus ONLY on these):\n" + "\n".join(opened_list))
+    elif active_file is not None:
         parts.append(f"Active Workspace File: {active_file}")
+
     if include_code_context and current_code.strip():
         trimmed = current_code.strip()
-        if len(trimmed) <= 6000:
+        if len(trimmed) <= 18000:
             parts.append(f"Current Editor Buffer:\n```{fence_tag}\n{trimmed}\n```")
+        else:
+            parts.append(
+                f"Current Editor Buffer (truncated to 18000 chars):\n```{fence_tag}\n{trimmed[:18000]}\n```"
+            )
+
+    if include_code_context and open_buffers:
+        other_sections: List[str] = []
+        active_res = Path(active_file).resolve() if active_file is not None else None
+        for title, mode, fpath, buf_code in open_buffers:
+            if active_res is not None and fpath is not None and Path(fpath).resolve() == active_res:
+                continue
+            cleaned = (buf_code or "").strip()
+            if not cleaned or cleaned == current_code.strip():
+                continue
+            tag = "c" if mode == "c" else ("python" if mode in ("py", "def") else "asm")
+            excerpt = cleaned[:2500] + ("\n... (truncated)" if len(cleaned) > 2500 else "")
+            other_sections.append(f"### {title} ({fpath or 'unsaved'})\n```{tag}\n{excerpt}\n```")
+            if len(other_sections) >= 4:
+                break
+        if other_sections:
+            parts.append("Other Opened IDE Program Buffers:\n" + "\n\n".join(other_sections))
 
     parts.append(f"User Request:\n{stripped}")
     return "\n\n".join(parts)
@@ -1064,6 +1247,8 @@ class AgyCliConnector:
         language_mode: str = "asm",
         current_code: str = "",
         active_file: Optional[Path] = None,
+        open_files: Optional[Sequence[Path]] = None,
+        open_buffers: Optional[Sequence[Tuple[str, str, Optional[Path], str]]] = None,
         include_code_context: bool = True,
         continue_conversation: bool = False,
         exec_mode: str = "auto",
@@ -1076,11 +1261,13 @@ class AgyCliConnector:
         on_file_write: Optional[Callable[[Path, Optional[str]], None]] = None,
         on_file_edit_start: Optional[Callable[[Path], None]] = None,
         raw_prompt: bool = False,
+        restrict_to_ide_scope: bool = False,
+        isolate_sandbox: bool = False,
     ) -> AgyPromptResult:
         """
-        Execute a prompt via `agy` or `claude` (`--output-format stream-json -p`) in the workspace,
-        streaming live tokens (`on_delta`), lines (`on_line`), tool/thinking status (`on_status`),
-        and direct file writes (`on_file_write`) in real time.
+        Execute a prompt via `agy` or `claude` (`--output-format stream-json -p`) in the
+        scoped IDE workspace, streaming live tokens (`on_delta`), lines (`on_line`),
+        tool/thinking status (`on_status`), and in-scope file writes (`on_file_write`).
         """
         prov = normalize_provider(provider or self.provider)
         disp_name = provider_display_name(prov)
@@ -1101,6 +1288,24 @@ class AgyCliConnector:
                 ),
             )
 
+        scoped_cwd, allowed_files, allowed_dirs, use_temp_sandbox = resolve_ai_workspace_scope(
+            active_file=active_file,
+            open_files=open_files,
+            fallback_workspace=self.workspace_dir,
+            restrict_to_ide_scope=restrict_to_ide_scope,
+            isolate_sandbox=isolate_sandbox,
+        )
+
+        temp_sandbox_obj: Optional[tempfile.TemporaryDirectory[str]] = None
+        sandbox_dir: Optional[Path] = None
+        if use_temp_sandbox:
+            temp_sandbox_obj = tempfile.TemporaryDirectory(prefix="c64u_ai_scope_")
+            sandbox_dir = Path(temp_sandbox_obj.name).resolve()
+            effective_cwd = sandbox_dir
+            allowed_dirs = set(allowed_dirs) | {sandbox_dir}
+        else:
+            effective_cwd = scoped_cwd or self.workspace_dir
+
         full_prompt = (
             prompt
             if raw_prompt
@@ -1110,11 +1315,16 @@ class AgyCliConnector:
                 current_code=current_code,
                 active_file=active_file,
                 include_code_context=include_code_context,
+                open_files=open_files,
+                open_buffers=open_buffers,
+                scoped_dir=scoped_cwd,
+                restrict_to_ide_scope=True,
             )
         )
 
         eff = infer_effort_from_model(model) or effort.strip()
         cmd: List[str] = [str(bin_path)]
+        extra_dirs = sorted(d for d in allowed_dirs if d != effective_cwd and (sandbox_dir is None or d != sandbox_dir))
         if prov == "claude":
             claude_mode_map = {
                 "accept-edits": "acceptEdits",
@@ -1123,6 +1333,10 @@ class AgyCliConnector:
             }
             if exec_mode in claude_mode_map:
                 cmd.extend(["--permission-mode", claude_mode_map[exec_mode]])
+            if restrict_to_ide_scope:
+                cmd.extend(["--disallowedTools", "Bash"])
+                for d in extra_dirs:
+                    cmd.extend(["--add-dir", str(d)])
             if continue_conversation:
                 cmd.append("--continue")
             if model.strip():
@@ -1133,6 +1347,10 @@ class AgyCliConnector:
         else:
             if exec_mode in {"accept-edits", "plan", "auto"}:
                 cmd.extend(["--mode", exec_mode])
+            if restrict_to_ide_scope:
+                cmd.append("--sandbox")
+                for d in extra_dirs:
+                    cmd.extend(["--add-dir", str(d)])
             if continue_conversation:
                 cmd.append("--continue")
             if model.strip():
@@ -1145,6 +1363,7 @@ class AgyCliConnector:
         line_buffer = ""
         stderr_chunks: List[str] = []
         touched_files: List[Path] = []
+        sandbox_written_files: List[Path] = []
         conv_id: Optional[str] = None
         result_error: Optional[str] = None
         saw_stream_deltas = False
@@ -1181,7 +1400,7 @@ class AgyCliConnector:
         try:
             proc = subprocess.Popen(
                 cmd,
-                cwd=self.workspace_dir,
+                cwd=effective_cwd,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -1235,11 +1454,36 @@ class AgyCliConnector:
                     if isinstance(raw_p, str) and raw_p.strip():
                         p_obj = Path(raw_p.strip())
                         return (
-                            p_obj if p_obj.is_absolute() else (self.workspace_dir / p_obj)
+                            p_obj if p_obj.is_absolute() else (effective_cwd / p_obj)
                         ).resolve()
                     return None
 
+                def _path_allowed(resolved: Path) -> bool:
+                    if not restrict_to_ide_scope:
+                        return True
+                    return is_path_in_ai_scope(
+                        resolved,
+                        allowed_files=allowed_files,
+                        allowed_dirs=allowed_dirs,
+                    )
+
+                def _is_sandbox_file(resolved: Path) -> bool:
+                    if sandbox_dir is None:
+                        return False
+                    try:
+                        resolved.relative_to(sandbox_dir)
+                        return True
+                    except ValueError:
+                        return False
+
                 def _record_file_write(resolved: Path, fallback_content: Optional[str] = None) -> None:
+                    if not _path_allowed(resolved):
+                        _emit_status(f"{tag} TOOL BLOCKED (OUT OF IDE SCOPE): {resolved.name}")
+                        return
+                    if _is_sandbox_file(resolved):
+                        if resolved not in sandbox_written_files:
+                            sandbox_written_files.append(resolved)
+                        return
                     if resolved not in touched_files:
                         touched_files.append(resolved)
                     disk_txt: Optional[str] = None
@@ -1288,7 +1532,7 @@ class AgyCliConnector:
                                 _emit_status(f"{tag} TOOL: {label}")
                                 if t_name in file_write_tools and isinstance(params, dict) and on_file_edit_start is not None:
                                     resolved = _resolve_tool_path(params)
-                                    if resolved is not None:
+                                    if resolved is not None and _path_allowed(resolved) and not _is_sandbox_file(resolved):
                                         on_file_edit_start(resolved)
                             elif state == "DONE":
                                 if t_name in file_write_tools and isinstance(params, dict):
@@ -1364,7 +1608,7 @@ class AgyCliConnector:
                                 if t_name in file_write_tools and isinstance(params, dict):
                                     resolved = _resolve_tool_path(params)
                                     if resolved is not None:
-                                        if on_file_edit_start is not None:
+                                        if on_file_edit_start is not None and _path_allowed(resolved) and not _is_sandbox_file(resolved):
                                             on_file_edit_start(resolved)
                                         _record_file_write(resolved, params.get("content") or params.get("Content"))
 
@@ -1405,10 +1649,10 @@ class AgyCliConnector:
             response_text = "".join(text_chunks).strip()
             blocks = extract_code_blocks(response_text, preferred_mode=language_mode)
 
-            # Fallback: if `agy` wrote code directly to a workspace file via write_file/edit_file
+            # Fallback: if the AI wrote code directly to an in-scope workspace/sandbox file
             # without repeating a fenced markdown block in chat, extract code from the written file.
-            if not blocks and touched_files:
-                for tf in reversed(touched_files):
+            if not blocks and (touched_files or sandbox_written_files):
+                for tf in reversed(touched_files + sandbox_written_files):
                     if tf.is_file() and tf.suffix.lower() in {".asm", ".s", ".c", ".cpp", ".cc", ".cxx", ".py"}:
                         try:
                             file_code = tf.read_text(encoding="utf-8")
@@ -1465,3 +1709,9 @@ class AgyCliConnector:
                 touched_files=touched_files,
                 conversation_id=conv_id,
             )
+        finally:
+            if temp_sandbox_obj is not None:
+                try:
+                    temp_sandbox_obj.cleanup()
+                except Exception:
+                    pass

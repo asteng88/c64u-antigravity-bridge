@@ -769,6 +769,8 @@ def generate_ai_animation_frames(
                     provider=prov,
                     on_status=on_status,
                     raw_prompt=True,
+                    restrict_to_ide_scope=True,
+                    isolate_sandbox=True,
                 )
                 if res.success:
                     frames, suggested_name = parse_agy_sprite_response(

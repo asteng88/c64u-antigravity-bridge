@@ -12836,6 +12836,20 @@ class C64StudioApp:
 
         model_id = self.agy_model_var.get().strip() if hasattr(self, "agy_model_var") else ""
 
+        # Collect ONLY the programs currently opened in the IDE so the AI stays strictly
+        # focused on opened IDE programs and never wanders into unrelated folders on disk.
+        self._sync_active_tab_from_widgets()
+        open_ide_files: list[Path] = []
+        open_ide_buffers: list[tuple[str, str, Optional[Path], str]] = []
+        for tab in getattr(self, "open_tabs", []):
+            buf_txt = tab.asm_content if tab.file_mode == "asm" else tab.py_content
+            title = tab.display_title() if hasattr(tab, "display_title") else (
+                tab.loaded_file.name if tab.loaded_file else (tab.title_hint or "untitled")
+            )
+            open_ide_buffers.append((title, tab.file_mode, tab.loaded_file, buf_txt))
+            if tab.loaded_file is not None and tab.loaded_file not in open_ide_files:
+                open_ide_files.append(tab.loaded_file)
+
         if getattr(self, "_in_mainloop", False):
             def _worker() -> None:
                 res = self.agy.run_prompt(
@@ -12843,12 +12857,15 @@ class C64StudioApp:
                     language_mode=target_lang,
                     current_code=current_code,
                     active_file=origin_loaded_file,
+                    open_files=open_ide_files,
+                    open_buffers=open_ide_buffers,
                     include_code_context=include_ctx,
                     continue_conversation=continue_conv,
                     exec_mode=exec_mode,
                     model=model_id,
                     effort=effort_level,
                     provider=prov,
+                    restrict_to_ide_scope=True,
                     on_delta=lambda d: self.root.after(0, lambda chunk=d: _handle_delta(chunk)),
                     on_status=lambda s: self.root.after(0, lambda st_msg=s: _handle_status(st_msg)),
                     on_file_write=lambda p, c: self.root.after(
@@ -12871,12 +12888,15 @@ class C64StudioApp:
                 language_mode=target_lang,
                 current_code=current_code,
                 active_file=origin_loaded_file,
+                open_files=open_ide_files,
+                open_buffers=open_ide_buffers,
                 include_code_context=include_ctx,
                 continue_conversation=continue_conv,
                 exec_mode=exec_mode,
                 model=model_id,
                 effort=effort_level,
                 provider=prov,
+                restrict_to_ide_scope=True,
                 on_delta=_handle_delta,
                 on_status=_handle_status,
                 on_file_write=_handle_file_write,
